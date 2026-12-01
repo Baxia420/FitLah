@@ -47,7 +47,6 @@ pnpm build          # Production Next.js build
 
 ## Documentation
 
-- [Project Plan](FitLah_PROJECT_PLAN.md)
 - [Development Status](docs/STATUS.md)
 - [Architecture Decisions](docs/DECISIONS.md)
 - [Competition Compliance & Provenance](docs/competition-compliance.md)

@@ -43,11 +43,10 @@ Synthetic inputs only (zero private meal data); catalog verified 11 models inclu
 - `pnpm build` (`next build`, Next.js 15.5.29): **PASS**
 - `pnpm test:e2e` (Playwright Pixel 7 mobile Chromium against `next start` with PGlite): **PASS** (1/1 end-to-end journey including photo upload + `Photo` badge + text AI + correction + question guard + manual log + logout)
 
-## Current Blockers / Human-Only Gates
+## Current Blockers / External Gates
 
-1. **Competition Compliance Clarification (Human Gate):** Lead to confirm organizer guidance on primary Antigravity use + meaningful ILMUcode usage and fresh-repo rebuild eligibility (tracked in `docs/competition-compliance.md`).
-2. **Isolated RM0 Hosting & Production Postgres (Human Gate):** Provision a fresh RM0 hosting target (e.g., Render/Vercel + Neon/Supabase free Postgres) isolated from ClawFit so we can deploy the web alpha early for partner adoption.
-3. **Local `.env` Activation Note:** Local `.env` has a freshly rotated random `SESSION_SECRET` and live `ILMU_API_KEY`; set `AI_PROVIDER=ilmu` in `.env` when you want local `pnpm dev` to use live ILMU routing (`ilmu-mini-v3.3` + `ilmu-vision-v1.3`).
+1. **Competition Compliance Clarification:** Organizer guidance pending on tooling and clean-room rebuild disclosures (tracked in `docs/competition-compliance.md`).
+2. **Isolated Hosting & Managed Postgres:** Provision an isolated RM0 hosting target and managed PostgreSQL database for public alpha deployment.
 
 ## Next Increment
 

@@ -23,8 +23,10 @@ test-results/
 *.sqlite3
 *.sql.dump
 
-# Reference repository (strictly read-only, never tracked)
+# Reference repository & local-only planning files (never tracked)
 ClawFit-reference/
+AGENTS.md
+FitLah_PROJECT_PLAN.md
 
 # Logs & OS artifacts
 *.log
