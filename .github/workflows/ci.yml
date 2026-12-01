@@ -1,0 +1,46 @@
+name: FitLah CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      AI_PROVIDER: mock
+      DATABASE_URL: pglite://memory
+      SESSION_SECRET: ci-test-session-secret-at-least-32-characters-long
+      APP_TIMEZONE: Asia/Kuala_Lumpur
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Lint
+        run: pnpm lint
+
+      - name: Automated unit & integration tests (quota-free)
+        run: pnpm test
+
+      - name: Production build
+        run: pnpm build
