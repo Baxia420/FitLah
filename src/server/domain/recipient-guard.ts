@@ -195,13 +195,13 @@ export function evaluateRecipientGuard(
     };
   }
 
-  // 2. Check explicit "for <Name> and me" or "shared with <Name>"
+  // 2. Check explicit "for <Name> and me" or "shared/split ... with <Name>"
   const sharedMatch = rawText.match(
-    /\b(?:for\s+([A-Z][a-z]{1,20})\s+and\s+(?:me|myself)|shared\s+with\s+([A-Z][a-z]{1,20}))\b/,
+    /\b(?:for\s+([A-Z][a-z]{1,20})\s+and\s+(?:me|myself)|(?:shared|split)\b[^.?!]{0,60}\bwith\s+([A-Z][a-z]{1,20}))\b/i,
   );
   if (sharedMatch) {
     const candidate = (sharedMatch[1] ?? sharedMatch[2] ?? "").trim();
-    if (candidate && !isNonRecipientPhrase(candidate)) {
+    if (candidate && /^[A-Z][a-z]+$/.test(candidate) && !isNonRecipientPhrase(candidate)) {
       return {
         isSelf: false,
         ambiguousRecipient: candidate,

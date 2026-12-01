@@ -70,8 +70,12 @@ test.describe("FitLah mobile PWA vertical slice smoke", () => {
     const afterQuestionCalories = Number(await page.getByTestId("daily-calories").textContent());
     expect(afterQuestionCalories).toBe(afterPhotoCalories);
 
-    // Switch to Manual Log tab and save a manual meal
-    await page.getByRole("button", { name: "Manual Log" }).click();
+    // Switch to Together tab and verify Judge Demo isolation notice
+    await page.getByRole("button", { name: "Together" }).click();
+    await expect(page.getByText(/Judge Demo Account Isolation/i)).toBeVisible();
+
+    // Switch to Manual tab and save a manual meal
+    await page.getByRole("button", { name: "Manual" }).click();
     await page.getByLabel("Meal name").fill("Post-workout Protein Shake");
     await page.getByLabel("Calories (kcal)").fill("140");
     await page.getByLabel("Protein (g)").fill("25");

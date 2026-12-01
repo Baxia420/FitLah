@@ -16,7 +16,11 @@ interface DbHandle {
   close: () => Promise<void>;
 }
 
-const MIGRATION_FILES = ["0000_initial.sql", "0001_photo_memory_usage.sql"] as const;
+const MIGRATION_FILES = [
+  "0000_initial.sql",
+  "0001_photo_memory_usage.sql",
+  "0002_partner_shared_meals.sql",
+] as const;
 
 const globalForDb = globalThis as unknown as {
   __fitlahDbHandle?: DbHandle;

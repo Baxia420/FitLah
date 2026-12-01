@@ -6,6 +6,7 @@ import type { MealDto } from "@/server/domain/meals-service";
 
 interface MealTimelineProps {
   meals: MealDto[];
+  readOnly?: boolean;
   onChanged: () => Promise<void> | void;
 }
 
@@ -29,7 +30,7 @@ function confidenceLabel(confidence: string): { text: string; tone: string } {
   return { text: "AI estimate", tone: "bg-slate-100 text-slate-700" };
 }
 
-export function MealTimeline({ meals, onChanged }: MealTimelineProps) {
+export function MealTimeline({ meals, readOnly = false, onChanged }: MealTimelineProps) {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editTitle, setEditTitle] = useState("");
   const [editCalories, setEditCalories] = useState("");
@@ -165,31 +166,38 @@ export function MealTimeline({ meals, onChanged }: MealTimelineProps) {
                           {meal.photoCount > 1 ? `${meal.photoCount} photos` : "Photo"}
                         </span>
                       )}
+                      {meal.sharedMealGroupId && (
+                        <span className="rounded-full bg-violet-50 px-2 py-0.5 text-[11px] font-medium text-violet-800">
+                          Shared · {Math.round(meal.portionRatio * 100)}%
+                        </span>
+                      )}
                     </div>
                     <h3 className="mt-1.5 text-sm font-semibold text-slate-900">{meal.title}</h3>
                   </div>
 
                   <div className="text-right">
                     <div className="text-base font-bold text-slate-900">{meal.calories} kcal</div>
-                    <div className="mt-1 flex justify-end gap-1">
-                      <button
-                        type="button"
-                        aria-label={`Edit ${meal.title}`}
-                        onClick={() => startEdit(meal)}
-                        className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900"
-                      >
-                        <Pencil className="h-4 w-4" aria-hidden="true" />
-                      </button>
-                      <button
-                        type="button"
-                        aria-label={`Delete ${meal.title}`}
-                        disabled={busyId === meal.id}
-                        onClick={() => removeMeal(meal.id)}
-                        className="rounded-lg p-1.5 text-slate-500 hover:bg-rose-50 hover:text-rose-700"
-                      >
-                        <Trash2 className="h-4 w-4" aria-hidden="true" />
-                      </button>
-                    </div>
+                    {!readOnly && (
+                      <div className="mt-1 flex justify-end gap-1">
+                        <button
+                          type="button"
+                          aria-label={`Edit ${meal.title}`}
+                          onClick={() => startEdit(meal)}
+                          className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+                        >
+                          <Pencil className="h-4 w-4" aria-hidden="true" />
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`Delete ${meal.title}`}
+                          disabled={busyId === meal.id}
+                          onClick={() => removeMeal(meal.id)}
+                          className="rounded-lg p-1.5 text-slate-500 hover:bg-rose-50 hover:text-rose-700"
+                        >
+                          <Trash2 className="h-4 w-4" aria-hidden="true" />
+                        </button>
+                      </div>
+                    )}
                   </div>
                 </div>
 
@@ -198,6 +206,25 @@ export function MealTimeline({ meals, onChanged }: MealTimelineProps) {
                   <span>Carbs {meal.carbsG}g</span>
                   <span>Fat {meal.fatG}g</span>
                 </div>
+
+                {(meal.loggedByUserId !== meal.userId ||
+                  (meal.modifiedByUserId && meal.modifiedByUserId !== meal.userId)) && (
+                  <p className="mt-1.5 text-[11px] text-teal-800">
+                    {meal.loggedByUserId !== meal.userId && meal.loggedByName
+                      ? `Logged by ${meal.loggedByName}`
+                      : ""}
+                    {meal.loggedByUserId !== meal.userId &&
+                    meal.modifiedByUserId &&
+                    meal.modifiedByUserId !== meal.userId
+                      ? " · "
+                      : ""}
+                    {meal.modifiedByUserId &&
+                    meal.modifiedByUserId !== meal.userId &&
+                    meal.modifiedByName
+                      ? `Edited by ${meal.modifiedByName}`
+                      : ""}
+                  </p>
+                )}
 
                 {meal.uncertaintyNote && (
                   <p className="mt-1.5 text-[11px] text-slate-500">{meal.uncertaintyNote}</p>

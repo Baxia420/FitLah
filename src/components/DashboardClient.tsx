@@ -9,6 +9,7 @@ import {
   LogOut,
   MessageSquare,
   PlusCircle,
+  Users,
   Utensils,
 } from "lucide-react";
 import type { AuthenticatedUser } from "@/server/auth/session";
@@ -19,6 +20,7 @@ import { AssistantChat } from "./AssistantChat";
 import { AuthCard } from "./AuthCard";
 import { MealManualForm } from "./MealManualForm";
 import { MealTimeline } from "./MealTimeline";
+import { TogetherPanel } from "./TogetherPanel";
 
 interface DashboardClientProps {
   initialUser: AuthenticatedUser | null;
@@ -58,7 +60,7 @@ export function DashboardClient({
   const [usage, setUsage] = useState<DailyAiUsageSummary | null>(initialUsage);
   const [aiProvider, setAiProvider] = useState(initialAiProvider);
   const [aiModelLabel, setAiModelLabel] = useState(initialAiModelLabel);
-  const [activeTab, setActiveTab] = useState<"today" | "assistant" | "manual">("today");
+  const [activeTab, setActiveTab] = useState<"today" | "together" | "assistant" | "manual">("today");
 
   const refreshData = useCallback(
     async (dateOverride?: string) => {
@@ -170,14 +172,41 @@ export function DashboardClient({
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={handleSignOut}
-            className="inline-flex min-h-9 items-center gap-1.5 rounded-xl border border-slate-200 px-3 text-xs font-medium text-slate-700 transition hover:bg-slate-50"
-          >
-            <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
-            Sign out
-          </button>
+          <div className="flex items-center gap-2">
+            <div className="hidden items-center gap-1 rounded-xl bg-slate-100 p-1 lg:flex">
+              <button
+                type="button"
+                onClick={() => setActiveTab("today")}
+                className={`rounded-lg px-3 py-1.5 text-xs font-medium ${
+                  activeTab !== "together"
+                    ? "bg-white text-slate-900 shadow-xs"
+                    : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                My Dashboard
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab("together")}
+                className={`inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-medium ${
+                  activeTab === "together"
+                    ? "bg-white text-slate-900 shadow-xs"
+                    : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                <Users className="h-3.5 w-3.5" aria-hidden="true" />
+                Together
+              </button>
+            </div>
+            <button
+              type="button"
+              onClick={handleSignOut}
+              className="inline-flex min-h-9 items-center gap-1.5 rounded-xl border border-slate-200 px-3 text-xs font-medium text-slate-700 transition hover:bg-slate-50"
+            >
+              <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
+              Sign out
+            </button>
+          </div>
         </div>
       </header>
 
@@ -283,52 +312,61 @@ export function DashboardClient({
           </div>
         </section>
 
-        <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-          <div
-            className={`space-y-5 lg:col-span-7 ${
-              activeTab === "today" ? "block" : "hidden lg:block"
-            }`}
-          >
-            <div className="flex items-center justify-between">
-              <h2 className="text-base font-semibold text-slate-900">
-                Meals ({summary?.totals.mealCount ?? 0})
-              </h2>
-              <span className="text-xs text-slate-500">
-                Nutrition figures are estimates
-              </span>
-            </div>
-            <MealTimeline
-              meals={summary?.meals ?? []}
-              onChanged={() => refreshData(selectedDate)}
-            />
-          </div>
-
-          <div className="space-y-5 lg:col-span-5">
-            <div className={activeTab === "assistant" ? "block" : "hidden lg:block"}>
-              <AssistantChat
-                messages={messages}
-                aiProvider={aiProvider}
-                aiModelLabel={aiModelLabel}
-                usage={usage}
-                onMessageProcessed={() => refreshData(selectedDate)}
+        {activeTab === "together" ? (
+          <TogetherPanel
+            user={user}
+            selectedDate={selectedDate}
+            mySummary={summary}
+            onMealChanged={() => refreshData(selectedDate)}
+          />
+        ) : (
+          <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+            <div
+              className={`space-y-5 lg:col-span-7 ${
+                activeTab === "today" ? "block" : "hidden lg:block"
+              }`}
+            >
+              <div className="flex items-center justify-between">
+                <h2 className="text-base font-semibold text-slate-900">
+                  Meals ({summary?.totals.mealCount ?? 0})
+                </h2>
+                <span className="text-xs text-slate-500">
+                  Nutrition figures are estimates
+                </span>
+              </div>
+              <MealTimeline
+                meals={summary?.meals ?? []}
+                onChanged={() => refreshData(selectedDate)}
               />
             </div>
 
-            <div className={activeTab === "manual" ? "block" : "hidden lg:block"}>
-              <MealManualForm
-                selectedDate={selectedDate}
-                onMealSaved={() => refreshData(selectedDate)}
-              />
+            <div className="space-y-5 lg:col-span-5">
+              <div className={activeTab === "assistant" ? "block" : "hidden lg:block"}>
+                <AssistantChat
+                  messages={messages}
+                  aiProvider={aiProvider}
+                  aiModelLabel={aiModelLabel}
+                  usage={usage}
+                  onMessageProcessed={() => refreshData(selectedDate)}
+                />
+              </div>
+
+              <div className={activeTab === "manual" ? "block" : "hidden lg:block"}>
+                <MealManualForm
+                  selectedDate={selectedDate}
+                  onMealSaved={() => refreshData(selectedDate)}
+                />
+              </div>
             </div>
           </div>
-        </div>
+        )}
       </main>
 
       <nav
         aria-label="Primary mobile navigation"
         className="fixed inset-x-0 bottom-0 z-30 border-t border-slate-200 bg-white/95 backdrop-blur-xs lg:hidden"
       >
-        <div className="mx-auto grid max-w-md grid-cols-3">
+        <div className="mx-auto grid max-w-md grid-cols-4">
           <button
             type="button"
             onClick={() => setActiveTab("today")}
@@ -339,6 +377,17 @@ export function DashboardClient({
           >
             <ClipboardList className="h-5 w-5" aria-hidden="true" />
             <span>Today</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab("together")}
+            aria-current={activeTab === "together" ? "page" : undefined}
+            className={`flex min-h-14 flex-col items-center justify-center gap-0.5 text-xs font-medium ${
+              activeTab === "together" ? "text-teal-700" : "text-slate-500"
+            }`}
+          >
+            <Users className="h-5 w-5" aria-hidden="true" />
+            <span>Together</span>
           </button>
           <button
             type="button"
@@ -360,7 +409,7 @@ export function DashboardClient({
             }`}
           >
             <PlusCircle className="h-5 w-5" aria-hidden="true" />
-            <span>Manual Log</span>
+            <span>Manual</span>
           </button>
         </div>
       </nav>

@@ -45,3 +45,13 @@
   5. Record redacted token/latency telemetry in `ai_usage_logs` and enforce configurable per-user daily request/token caps (`AI_DAILY_REQUEST_LIMIT=60`, `AI_DAILY_TOKEN_LIMIT=120000`) before calling any AI provider.
 - **Consequences:** Sub-second median AI latency, lowest credit consumption per turn, aligned client/server payload safety, and hard protection against runaway API spend.
 
+## ADR-007: Granular Partner Permissions, Shared Meal Attribution & App-Wide AI Limits (2026-12-01)
+- **Status:** Accepted
+- **Context:** Real-world household tracking requires sharing meals and dashboards with a partner without risking unauthorized writes, demo-account leakage, or runaway public-demo AI spend.
+- **Decision:**
+  1. Model partner linking via explicit, revocable invite codes (`partner_invites`) and granular capability flags (`can_view_meals`, `can_log_meals`, `can_edit_meals`) in `household_permissions`, enforced by a single deterministic server gate (`assertCanAccessUserMeals`).
+  2. Strictly isolate `isDemo` accounts from creating or accepting partner links or participating in cross-user reads/writes.
+  3. Split shared meals from a single photo or manual entry into two independent `meals` records linked by `shared_meal_group_id` with independent `portion_ratio`, scaled macros, and explicit `logged_by_user_id` / `modified_by_user_id` attribution.
+  4. Layer database-backed sliding per-minute rate limits (`AI_RATE_LIMIT_PER_MINUTE=6`, `AI_APP_RATE_LIMIT_PER_MINUTE=20`), tighter demo caps (`AI_DEMO_DAILY_REQUEST_LIMIT=10`, `AI_DEMO_DAILY_TOKEN_LIMIT=15000`), and app-wide daily caps (`AI_APP_DAILY_REQUEST_LIMIT=250`, `AI_APP_DAILY_TOKEN_LIMIT=500000`) before invoking any AI provider.
+- **Consequences:** Zero unauthorized cross-user access even after instant revocation, clean audit attribution for every meal/edit, and RM0 Postgres-backed protection against public demo traffic exhausting ILMU credits.
+

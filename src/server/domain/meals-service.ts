@@ -1,8 +1,9 @@
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
 import type { FitLahDb } from "@/server/db/client";
-import { meals, type MealItemRecord } from "@/server/db/schema";
+import { meals, users, type MealItemRecord } from "@/server/db/schema";
 import { upsertFoodMemory } from "@/server/domain/food-memory-service";
+import { assertCanAccessUserMeals } from "@/server/domain/partner-service";
 import {
   formatDateInTimezone,
   inferMealTypeForInstant,
@@ -31,6 +32,7 @@ export const createManualMealSchema = z.object({
   fatG: z.coerce.number().min(0).max(600).default(0),
   notes: z.string().trim().max(500).optional().nullable(),
   items: z.array(mealItemSchema).max(20).optional(),
+  targetUserId: z.string().uuid().optional(),
 });
 
 export const updateMealSchema = z.object({
@@ -45,12 +47,16 @@ export const updateMealSchema = z.object({
   items: z.array(mealItemSchema).max(20).optional(),
   uncertaintyNote: z.string().trim().max(240).optional().nullable(),
   photoCount: z.coerce.number().int().min(0).max(20).optional(),
+  portionRatio: z.coerce.number().min(0.05).max(5).optional(),
 });
 
 export interface MealDto {
   id: string;
   userId: string;
   loggedByUserId: string;
+  loggedByName: string | null;
+  modifiedByUserId: string | null;
+  modifiedByName: string | null;
   mealDate: string;
   mealType: MealType;
   title: string;
@@ -63,6 +69,8 @@ export interface MealDto {
   confidence: string;
   uncertaintyNote: string | null;
   photoCount: number;
+  sharedMealGroupId: string | null;
+  portionRatio: number;
   items: MealItemRecord[];
   mergeWindowExpiresAt: string | null;
   createdAt: string;
@@ -89,11 +97,19 @@ export function defaultUncertaintyNote(confidence: string): string | null {
   return "Estimate (±15–20%; oil & portion size vary)";
 }
 
-function toMealDto(row: typeof meals.$inferSelect): MealDto {
+function toMealDto(
+  row: typeof meals.$inferSelect,
+  nameMap?: Map<string, string>,
+): MealDto {
   return {
     id: row.id,
     userId: row.userId,
     loggedByUserId: row.loggedByUserId,
+    loggedByName: nameMap?.get(row.loggedByUserId) ?? null,
+    modifiedByUserId: row.modifiedByUserId ?? null,
+    modifiedByName: row.modifiedByUserId
+      ? (nameMap?.get(row.modifiedByUserId) ?? null)
+      : null,
     mealDate: row.mealDate,
     mealType: mealTypeSchema.catch("snack").parse(row.mealType),
     title: row.title,
@@ -106,6 +122,8 @@ function toMealDto(row: typeof meals.$inferSelect): MealDto {
     confidence: row.confidence,
     uncertaintyNote: row.uncertaintyNote ?? defaultUncertaintyNote(row.confidence),
     photoCount: row.photoCount ?? 0,
+    sharedMealGroupId: row.sharedMealGroupId ?? null,
+    portionRatio: Math.round((row.portionRatio ?? 1) * 100) / 100,
     items: Array.isArray(row.itemsJson) ? row.itemsJson : [],
     mergeWindowExpiresAt: row.mergeWindowExpiresAt
       ? row.mergeWindowExpiresAt.toISOString()
@@ -113,6 +131,25 @@ function toMealDto(row: typeof meals.$inferSelect): MealDto {
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };
+}
+
+async function resolveUserNameMap(
+  db: FitLahDb,
+  ids: Array<string | null | undefined>,
+): Promise<Map<string, string>> {
+  const uniqueIds = Array.from(new Set(ids.filter((id): id is string => Boolean(id))));
+  const map = new Map<string, string>();
+  if (uniqueIds.length === 0) return map;
+
+  const rows = await db
+    .select({ id: users.id, displayName: users.displayName })
+    .from(users)
+    .where(inArray(users.id, uniqueIds));
+
+  for (const r of rows) {
+    map.set(r.id, r.displayName);
+  }
+  return map;
 }
 
 export async function listDailyMeals(
@@ -130,7 +167,12 @@ export async function listDailyMeals(
     .where(and(eq(meals.userId, userId), eq(meals.mealDate, date)))
     .orderBy(desc(meals.createdAt));
 
-  const mealDtos = rows.map(toMealDto);
+  const nameMap = await resolveUserNameMap(
+    db,
+    rows.flatMap((r) => [r.loggedByUserId, r.modifiedByUserId]),
+  );
+
+  const mealDtos = rows.map((r) => toMealDto(r, nameMap));
   const totals = mealDtos.reduce(
     (acc, m) => ({
       calories: acc.calories + m.calories,
@@ -167,6 +209,8 @@ export async function createMealRecord(
     confidence: "user_exact" | "high" | "medium" | "low";
     uncertaintyNote?: string | null;
     photoCount?: number;
+    sharedMealGroupId?: string | null;
+    portionRatio?: number;
     items?: MealItemRecord[];
     mergeWindowMs?: number;
     now?: Date;
@@ -205,6 +249,8 @@ export async function createMealRecord(
           ? params.uncertaintyNote
           : defaultUncertaintyNote(params.confidence),
       photoCount: params.photoCount ?? 0,
+      sharedMealGroupId: params.sharedMealGroupId ?? null,
+      portionRatio: params.portionRatio ?? 1,
       itemsJson: params.items ?? [],
       mergeWindowExpiresAt,
       createdAt: now,
@@ -212,7 +258,8 @@ export async function createMealRecord(
     })
     .returning();
 
-  const dto = toMealDto(inserted);
+  const nameMap = await resolveUserNameMap(db, [inserted.loggedByUserId]);
+  const dto = toMealDto(inserted, nameMap);
 
   if (params.learnMemory !== false) {
     await upsertFoodMemory(db, {
@@ -238,6 +285,7 @@ export async function updateMealRecord(
   patch: z.infer<typeof updateMealSchema> & { confidence?: string },
   now = new Date(),
   learnMemory = true,
+  modifiedByUserId?: string,
 ): Promise<MealDto | null> {
   if (patch.mealDate !== undefined && !isValidCalendarDate(patch.mealDate)) {
     throw new Error("Invalid calendar date format. Expected YYYY-MM-DD.");
@@ -245,6 +293,7 @@ export async function updateMealRecord(
 
   const updateValues: Partial<typeof meals.$inferInsert> = {
     updatedAt: now,
+    modifiedByUserId: modifiedByUserId ?? userId,
   };
   if (patch.title !== undefined) updateValues.title = patch.title;
   if (patch.mealType !== undefined) updateValues.mealType = patch.mealType;
@@ -258,6 +307,7 @@ export async function updateMealRecord(
   if (patch.confidence !== undefined) updateValues.confidence = patch.confidence;
   if (patch.uncertaintyNote !== undefined) updateValues.uncertaintyNote = patch.uncertaintyNote;
   if (patch.photoCount !== undefined) updateValues.photoCount = patch.photoCount;
+  if (patch.portionRatio !== undefined) updateValues.portionRatio = patch.portionRatio;
 
   const [updated] = await db
     .update(meals)
@@ -269,7 +319,11 @@ export async function updateMealRecord(
     return null;
   }
 
-  const dto = toMealDto(updated);
+  const nameMap = await resolveUserNameMap(db, [
+    updated.loggedByUserId,
+    updated.modifiedByUserId,
+  ]);
+  const dto = toMealDto(updated, nameMap);
 
   if (learnMemory) {
     await upsertFoodMemory(db, {
@@ -288,6 +342,35 @@ export async function updateMealRecord(
   return dto;
 }
 
+export async function updateMealRecordForActor(
+  db: FitLahDb,
+  actorUserId: string,
+  mealId: string,
+  patch: z.infer<typeof updateMealSchema> & { confidence?: string },
+  now = new Date(),
+): Promise<MealDto | null> {
+  const existing = await db
+    .select({ id: meals.id, userId: meals.userId })
+    .from(meals)
+    .where(eq(meals.id, mealId))
+    .limit(1);
+
+  if (!existing[0]) {
+    return null;
+  }
+
+  await assertCanAccessUserMeals(db, actorUserId, existing[0].userId, "edit");
+  return updateMealRecord(
+    db,
+    existing[0].userId,
+    mealId,
+    patch,
+    now,
+    true,
+    actorUserId,
+  );
+}
+
 export async function deleteMealRecord(
   db: FitLahDb,
   userId: string,
@@ -299,6 +382,25 @@ export async function deleteMealRecord(
     .returning();
 
   return deleted.length > 0;
+}
+
+export async function deleteMealRecordForActor(
+  db: FitLahDb,
+  actorUserId: string,
+  mealId: string,
+): Promise<boolean> {
+  const existing = await db
+    .select({ id: meals.id, userId: meals.userId })
+    .from(meals)
+    .where(eq(meals.id, mealId))
+    .limit(1);
+
+  if (!existing[0]) {
+    return false;
+  }
+
+  await assertCanAccessUserMeals(db, actorUserId, existing[0].userId, "edit");
+  return deleteMealRecord(db, existing[0].userId, mealId);
 }
 
 export async function getMostRecentMeal(

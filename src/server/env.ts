@@ -17,6 +17,12 @@ const envSchema = z.object({
   ILMU_MAX_RETRIES: z.coerce.number().int().min(0).max(2).default(1),
   AI_DAILY_REQUEST_LIMIT: z.coerce.number().int().min(1).max(1000).default(60),
   AI_DAILY_TOKEN_LIMIT: z.coerce.number().int().min(1000).max(2_000_000).default(120_000),
+  AI_DEMO_DAILY_REQUEST_LIMIT: z.coerce.number().int().min(1).max(200).default(10),
+  AI_DEMO_DAILY_TOKEN_LIMIT: z.coerce.number().int().min(500).max(200_000).default(15_000),
+  AI_APP_DAILY_REQUEST_LIMIT: z.coerce.number().int().min(1).max(10_000).default(250),
+  AI_APP_DAILY_TOKEN_LIMIT: z.coerce.number().int().min(1000).max(10_000_000).default(500_000),
+  AI_RATE_LIMIT_PER_MINUTE: z.coerce.number().int().min(1).max(120).default(6),
+  AI_APP_RATE_LIMIT_PER_MINUTE: z.coerce.number().int().min(1).max(600).default(20),
   ENABLE_DEMO_ACCOUNT: z
     .enum(["true", "false"])
     .default("true")

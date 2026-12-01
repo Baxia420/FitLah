@@ -108,6 +108,11 @@ export const meals = pgTable(
     confidence: text("confidence").notNull().default("user_exact"), // user_exact | high | medium | low
     uncertaintyNote: text("uncertainty_note"),
     photoCount: integer("photo_count").notNull().default(0),
+    sharedMealGroupId: uuid("shared_meal_group_id"),
+    portionRatio: real("portion_ratio").notNull().default(1),
+    modifiedByUserId: uuid("modified_by_user_id").references(() => users.id, {
+      onDelete: "set null",
+    }),
     itemsJson: jsonb("items_json").$type<MealItemRecord[]>().notNull().default([]),
     mergeWindowExpiresAt: timestamp("merge_window_expires_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
@@ -206,13 +211,40 @@ export const householdPermissions = pgTable(
       .references(() => users.id, { onDelete: "cascade" }),
     canLogMeals: boolean("can_log_meals").notNull().default(true),
     canViewMeals: boolean("can_view_meals").notNull().default(true),
+    canEditMeals: boolean("can_edit_meals").notNull().default(false),
     revokedAt: timestamp("revoked_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
     uniqueIndex("household_permissions_pair_idx").on(
       table.ownerUserId,
       table.granteeUserId,
     ),
+  ],
+);
+
+export const partnerInvites = pgTable(
+  "partner_invites",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    inviterUserId: uuid("inviter_user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    inviteeEmail: text("invitee_email"),
+    inviteCode: text("invite_code").notNull(),
+    canViewMeals: boolean("can_view_meals").notNull().default(true),
+    canLogMeals: boolean("can_log_meals").notNull().default(true),
+    canEditMeals: boolean("can_edit_meals").notNull().default(false),
+    status: text("status").notNull().default("pending"), // pending | accepted | revoked | expired
+    acceptedByUserId: uuid("accepted_by_user_id").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("partner_invites_code_unique_idx").on(table.inviteCode),
+    index("partner_invites_inviter_idx").on(table.inviterUserId),
   ],
 );

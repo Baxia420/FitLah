@@ -39,7 +39,7 @@ export async function GET(request: Request) {
   const [provider, messages, usage] = await Promise.all([
     getActiveAIProvider(),
     listAssistantMessages(db, user.id, 40),
-    getDailyAiUsage(db, user.id, todayDate),
+    getDailyAiUsage(db, user.id, todayDate, { isDemo: user.isDemo }),
   ]);
 
   return NextResponse.json({
@@ -115,7 +115,7 @@ export async function POST(request: Request) {
   const errorCode = (result.assistantMessage.metadata?.errorCode as string | undefined) ?? "";
   const httpStatus =
     result.status === "failed"
-      ? errorCode === "BUDGET_EXCEEDED"
+      ? errorCode === "BUDGET_EXCEEDED" || errorCode === "RATE_LIMITED"
         ? 429
         : 502
       : 200;

@@ -5,6 +5,7 @@ import { AIServiceError, type AIProvider } from "@/server/ai/provider";
 import {
   getDailyAiUsage,
   recordAiUsage,
+  type AiBudgetOverrides,
   type DailyAiUsageSummary,
 } from "@/server/domain/ai-usage-service";
 import { listTopFoodMemory } from "@/server/domain/food-memory-service";
@@ -18,6 +19,8 @@ import {
   type MealDto,
   type MealType,
 } from "@/server/domain/meals-service";
+import { resolveLinkedPartnerByName } from "@/server/domain/partner-service";
+import { createSharedMeal } from "@/server/domain/shared-meal-service";
 import {
   evaluateRecipientGuard,
   hasAmbiguousDatePhrase,
@@ -120,7 +123,7 @@ export async function processAssistantMessage(params: {
   channel?: "web" | "whatsapp";
   clientMessageId?: string | null;
   correlationId?: string | null;
-  budgetOverrides?: { requestLimit?: number; tokenLimit?: number };
+  budgetOverrides?: AiBudgetOverrides;
   now?: Date;
 }): Promise<ProcessAssistantResult> {
   const { db, user, provider } = params;
@@ -173,7 +176,11 @@ export async function processAssistantMessage(params: {
 
       const existingReply = existingReplyRows[0];
       const replyStatus = (existingReply?.status ?? existingUser.status) as ProcessAssistantResult["status"];
-      const usage = await getDailyAiUsage(db, user.id, todayDate, params.budgetOverrides);
+      const usage = await getDailyAiUsage(db, user.id, todayDate, {
+        isDemo: user.isDemo,
+        now,
+        overrides: params.budgetOverrides,
+      });
 
       logEvent({
         level: "info",
@@ -234,44 +241,122 @@ export async function processAssistantMessage(params: {
       new Date(recentMeal.mergeWindowExpiresAt).getTime() > now.getTime(),
   );
 
-  // 3. Deterministic pre-check for ambiguous date or unverified recipient BEFORE AI call
+  // 3. Deterministic pre-check for ambiguous date or third-party recipient BEFORE AI call
+  let resolvedPartnerTarget: {
+    partnerUserId: string;
+    partnerDisplayName: string;
+    isShared: boolean;
+    actorShareRatio: number;
+  } | null = null;
+
   if (rawText.length > 0) {
     const preRecipientGuard = evaluateRecipientGuard(rawText, null);
-    if (!preRecipientGuard.isSelf) {
-      const clarifyText = `Before I save anything: is this meal for you, or for ${preRecipientGuard.ambiguousRecipient}? FitLah never logs to another person's account without explicit permission.`;
-      await db
-        .update(assistantMessages)
-        .set({ status: "needs_clarification" })
-        .where(eq(assistantMessages.id, userRow.id));
+    if (!preRecipientGuard.isSelf && preRecipientGuard.ambiguousRecipient) {
+      const linked = await resolveLinkedPartnerByName(
+        db,
+        user.id,
+        preRecipientGuard.ambiguousRecipient,
+      );
 
-      const [replyRow] = await db
-        .insert(assistantMessages)
-        .values({
-          userId: user.id,
-          channel,
+      if (!linked) {
+        const clarifyText = `Before I save anything: is this meal for you, or for ${preRecipientGuard.ambiguousRecipient}? FitLah never logs to another person's account without explicit permission.`;
+        await db
+          .update(assistantMessages)
+          .set({ status: "needs_clarification" })
+          .where(eq(assistantMessages.id, userRow.id));
+
+        const [replyRow] = await db
+          .insert(assistantMessages)
+          .values({
+            userId: user.id,
+            channel,
+            correlationId,
+            role: "assistant",
+            content: clarifyText,
+            status: "needs_clarification",
+            provider: "none",
+            metadataJson: {
+              intent: "clarify",
+              clarificationReason: preRecipientGuard.reason,
+            },
+            createdAt: new Date(now.getTime() + 1),
+          })
+          .returning();
+
+        return {
           correlationId,
-          role: "assistant",
-          content: clarifyText,
+          deduplicated: false,
           status: "needs_clarification",
-          provider: "none",
-          metadataJson: {
-            intent: "clarify",
-            clarificationReason: preRecipientGuard.reason,
-          },
-          createdAt: new Date(now.getTime() + 1),
-        })
-        .returning();
+          provider: provider.name,
+          modelLabel: provider.modelLabel,
+          userMessage: toMessageDto({ ...userRow, status: "needs_clarification" }),
+          assistantMessage: toMessageDto(replyRow),
+          meal: null,
+          usage: await getDailyAiUsage(db, user.id, todayDate, {
+            isDemo: user.isDemo,
+            now,
+            overrides: params.budgetOverrides,
+          }),
+        };
+      }
 
-      return {
-        correlationId,
-        deduplicated: false,
-        status: "needs_clarification",
-        provider: provider.name,
-        modelLabel: provider.modelLabel,
-        userMessage: toMessageDto({ ...userRow, status: "needs_clarification" }),
-        assistantMessage: toMessageDto(replyRow),
-        meal: null,
-        usage: await getDailyAiUsage(db, user.id, todayDate, params.budgetOverrides),
+      if (!linked.canLogMeals) {
+        const deniedText = `Permission denied: ${linked.partnerDisplayName} has not enabled "Log meals" access for you. Ask them to update permissions in Together.`;
+        await db
+          .update(assistantMessages)
+          .set({ status: "needs_clarification" })
+          .where(eq(assistantMessages.id, userRow.id));
+
+        const [replyRow] = await db
+          .insert(assistantMessages)
+          .values({
+            userId: user.id,
+            channel,
+            correlationId,
+            role: "assistant",
+            content: deniedText,
+            status: "needs_clarification",
+            provider: "none",
+            metadataJson: {
+              intent: "clarify",
+              errorCode: "PERMISSION_DENIED",
+            },
+            createdAt: new Date(now.getTime() + 1),
+          })
+          .returning();
+
+        return {
+          correlationId,
+          deduplicated: false,
+          status: "needs_clarification",
+          provider: provider.name,
+          modelLabel: provider.modelLabel,
+          userMessage: toMessageDto({ ...userRow, status: "needs_clarification" }),
+          assistantMessage: toMessageDto(replyRow),
+          meal: null,
+          usage: await getDailyAiUsage(db, user.id, todayDate, {
+            isDemo: user.isDemo,
+            now,
+            overrides: params.budgetOverrides,
+          }),
+        };
+      }
+
+      const isShared = /\b(shared|split|and\s+me|and\s+myself|together|both)\b/i.test(rawText);
+      const ratioMatch = rawText.match(/\b(\d{2})\s*\/\s*(\d{2})\b/);
+      let actorShareRatio = 0.5;
+      if (ratioMatch) {
+        const firstPct = Number.parseInt(ratioMatch[1], 10);
+        if (firstPct >= 5 && firstPct <= 95) {
+          actorShareRatio = firstPct / 100;
+        }
+      }
+
+      resolvedPartnerTarget = {
+        partnerUserId: linked.partnerUserId,
+        partnerDisplayName: linked.partnerDisplayName,
+        isShared,
+        actorShareRatio,
       };
     }
 
@@ -310,18 +395,21 @@ export async function processAssistantMessage(params: {
         userMessage: toMessageDto({ ...userRow, status: "needs_clarification" }),
         assistantMessage: toMessageDto(replyRow),
         meal: null,
-        usage: await getDailyAiUsage(db, user.id, todayDate, params.budgetOverrides),
+        usage: await getDailyAiUsage(db, user.id, todayDate, {
+          isDemo: user.isDemo,
+          now,
+          overrides: params.budgetOverrides,
+        }),
       };
     }
   }
 
-  // 4. Budget protection check BEFORE invoking AI provider
-  const budgetBefore = await getDailyAiUsage(
-    db,
-    user.id,
-    todayDate,
-    params.budgetOverrides,
-  );
+  // 4. Budget & rate-limit protection check BEFORE invoking AI provider
+  const budgetBefore = await getDailyAiUsage(db, user.id, todayDate, {
+    isDemo: user.isDemo,
+    now,
+    overrides: params.budgetOverrides,
+  });
   if (budgetBefore.isExceeded) {
     await recordAiUsage(db, {
       userId: user.id,
@@ -338,10 +426,20 @@ export async function processAssistantMessage(params: {
       now,
     });
 
-    const budgetMsg = `Daily AI limit reached (${budgetBefore.requestsUsed}/${budgetBefore.requestLimit} requests). Nothing was saved — you can continue logging meals anytime using Manual Log.`;
+    const isRateLimited =
+      budgetBefore.blockReason === "USER_RATE_LIMITED" ||
+      budgetBefore.blockReason === "APP_RATE_LIMITED";
+    const errorCode = isRateLimited ? "RATE_LIMITED" : "BUDGET_EXCEEDED";
+    const budgetMsg =
+      budgetBefore.blockReason === "APP_DAILY_BUDGET_EXCEEDED"
+        ? "FitLah's shared daily AI credit cap has been reached for today. Nothing was saved — Manual Log remains 100% available."
+        : isRateLimited
+          ? "Too many AI requests in the last minute. Please wait a moment and retry, or use Manual Log."
+          : `Daily AI limit reached (${budgetBefore.requestsUsed}/${budgetBefore.requestLimit} requests). Nothing was saved — you can continue logging meals anytime using Manual Log.`;
+
     await db
       .update(assistantMessages)
-      .set({ status: "failed", metadataJson: { errorCode: "BUDGET_EXCEEDED" } })
+      .set({ status: "failed", metadataJson: { errorCode } })
       .where(eq(assistantMessages.id, userRow.id));
 
     const [replyRow] = await db
@@ -354,7 +452,7 @@ export async function processAssistantMessage(params: {
         content: budgetMsg,
         status: "failed",
         provider: provider.name,
-        metadataJson: { errorCode: "BUDGET_EXCEEDED" },
+        metadataJson: { errorCode },
         createdAt: new Date(now.getTime() + 1),
       })
       .returning();
@@ -418,54 +516,55 @@ export async function processAssistantMessage(params: {
       now,
     });
 
-    const usageAfter = await getDailyAiUsage(
-      db,
-      user.id,
-      todayDate,
-      params.budgetOverrides,
-    );
+    const usageAfter = await getDailyAiUsage(db, user.id, todayDate, {
+      isDemo: user.isDemo,
+      now,
+      overrides: params.budgetOverrides,
+    });
     const interpretation = aiResult.interpretation;
 
-    // Re-check recipient guard with AI-proposed recipientName
-    const postRecipientGuard = evaluateRecipientGuard(rawText, interpretation.recipientName);
-    if (!postRecipientGuard.isSelf) {
-      const clarifyText = `I paused before logging: should I log this for you, or for ${postRecipientGuard.ambiguousRecipient}?`;
-      await db
-        .update(assistantMessages)
-        .set({ status: "needs_clarification" })
-        .where(eq(assistantMessages.id, userRow.id));
+    // Re-check recipient guard with AI-proposed recipientName (skip if already resolved to an authorized partner)
+    if (!resolvedPartnerTarget) {
+      const postRecipientGuard = evaluateRecipientGuard(rawText, interpretation.recipientName);
+      if (!postRecipientGuard.isSelf) {
+        const clarifyText = `I paused before logging: should I log this for you, or for ${postRecipientGuard.ambiguousRecipient}?`;
+        await db
+          .update(assistantMessages)
+          .set({ status: "needs_clarification" })
+          .where(eq(assistantMessages.id, userRow.id));
 
-      const [replyRow] = await db
-        .insert(assistantMessages)
-        .values({
-          userId: user.id,
-          channel,
+        const [replyRow] = await db
+          .insert(assistantMessages)
+          .values({
+            userId: user.id,
+            channel,
+            correlationId,
+            role: "assistant",
+            content: clarifyText,
+            status: "needs_clarification",
+            provider: provider.name,
+            metadataJson: {
+              intent: "clarify",
+              modelId: aiResult.modelId,
+              clarificationReason: postRecipientGuard.reason,
+            },
+            createdAt: new Date(now.getTime() + 1),
+          })
+          .returning();
+
+        return {
           correlationId,
-          role: "assistant",
-          content: clarifyText,
+          deduplicated: false,
           status: "needs_clarification",
           provider: provider.name,
-          metadataJson: {
-            intent: "clarify",
-            modelId: aiResult.modelId,
-            clarificationReason: postRecipientGuard.reason,
-          },
-          createdAt: new Date(now.getTime() + 1),
-        })
-        .returning();
-
-      return {
-        correlationId,
-        deduplicated: false,
-        status: "needs_clarification",
-        provider: provider.name,
-        modelLabel: provider.modelLabel,
-        modelUsed: aiResult.modelId,
-        userMessage: toMessageDto({ ...userRow, status: "needs_clarification" }),
-        assistantMessage: toMessageDto(replyRow),
-        meal: null,
-        usage: usageAfter,
-      };
+          modelLabel: provider.modelLabel,
+          modelUsed: aiResult.modelId,
+          userMessage: toMessageDto({ ...userRow, status: "needs_clarification" }),
+          assistantMessage: toMessageDto(replyRow),
+          meal: null,
+          usage: usageAfter,
+        };
+      }
     }
 
     // 6. Execute deterministic server action based on validated intent
@@ -689,31 +788,63 @@ export async function processAssistantMessage(params: {
         targetDate = draft.explicitDate;
       }
 
-      const createdMeal = await createMealRecord(db, {
-        userId: user.id,
-        loggedByUserId: user.id,
-        timezone: user.timezone,
-        title: draft.title,
-        mealType: draft.mealType,
-        mealDate: targetDate,
-        calories: draft.calories,
-        proteinG: draft.proteinG,
-        carbsG: draft.carbsG,
-        fatG: draft.fatG,
-        notes: draft.notes ?? null,
-        source:
-          images.length > 0
-            ? "assistant_photo"
-            : channel === "whatsapp"
-              ? "whatsapp"
-              : "assistant_text",
-        confidence: draft.confidence,
-        uncertaintyNote: draft.uncertaintyNote ?? undefined,
-        photoCount: images.length,
-        items: draft.items,
-        mergeWindowMs: MERGE_WINDOW_MS,
-        now,
-      });
+      const mealSource =
+        images.length > 0
+          ? ("assistant_photo" as const)
+          : channel === "whatsapp"
+            ? ("whatsapp" as const)
+            : ("assistant_text" as const);
+
+      let createdMeal: MealDto;
+      let finalReplyText = interpretation.replyText;
+
+      if (resolvedPartnerTarget?.isShared) {
+        const shared = await createSharedMeal(db, {
+          actorUserId: user.id,
+          actorTimezone: user.timezone,
+          partnerUserId: resolvedPartnerTarget.partnerUserId,
+          title: draft.title,
+          mealType: draft.mealType,
+          mealDate: targetDate,
+          totalCalories: draft.calories,
+          totalProteinG: draft.proteinG,
+          totalCarbsG: draft.carbsG,
+          totalFatG: draft.fatG,
+          actorPortionRatio: resolvedPartnerTarget.actorShareRatio,
+          notes: draft.notes ?? null,
+          source: mealSource,
+          confidence: draft.confidence,
+          uncertaintyNote: draft.uncertaintyNote ?? undefined,
+          photoCount: images.length,
+          now,
+        });
+        createdMeal = shared.actorMeal;
+        finalReplyText = `Logged shared "${draft.title}": ${shared.actorMeal.calories} kcal for you (${Math.round(shared.actorMeal.portionRatio * 100)}%) and ${shared.partnerMeal.calories} kcal for ${resolvedPartnerTarget.partnerDisplayName} (${Math.round(shared.partnerMeal.portionRatio * 100)}%).`;
+      } else {
+        createdMeal = await createMealRecord(db, {
+          userId: resolvedPartnerTarget ? resolvedPartnerTarget.partnerUserId : user.id,
+          loggedByUserId: user.id,
+          timezone: user.timezone,
+          title: draft.title,
+          mealType: draft.mealType,
+          mealDate: targetDate,
+          calories: draft.calories,
+          proteinG: draft.proteinG,
+          carbsG: draft.carbsG,
+          fatG: draft.fatG,
+          notes: draft.notes ?? null,
+          source: mealSource,
+          confidence: draft.confidence,
+          uncertaintyNote: draft.uncertaintyNote ?? undefined,
+          photoCount: images.length,
+          items: draft.items,
+          mergeWindowMs: resolvedPartnerTarget ? undefined : MERGE_WINDOW_MS,
+          now,
+        });
+        if (resolvedPartnerTarget) {
+          finalReplyText = `Logged "${createdMeal.title}" (~${createdMeal.calories} kcal) for ${resolvedPartnerTarget.partnerDisplayName} (attributed to ${user.displayName}).`;
+        }
+      }
 
       await db
         .update(assistantMessages)
@@ -727,7 +858,7 @@ export async function processAssistantMessage(params: {
           channel,
           correlationId,
           role: "assistant",
-          content: interpretation.replyText,
+          content: finalReplyText,
           status: "saved",
           provider: provider.name,
           linkedMealId: createdMeal.id,
@@ -1105,7 +1236,11 @@ export async function processAssistantMessage(params: {
       userMessage: toMessageDto({ ...userRow, status: "failed" }),
       assistantMessage: toMessageDto(replyRow),
       meal: null,
-      usage: await getDailyAiUsage(db, user.id, todayDate, params.budgetOverrides),
+      usage: await getDailyAiUsage(db, user.id, todayDate, {
+        isDemo: user.isDemo,
+        now,
+        overrides: params.budgetOverrides,
+      }),
     };
   }
 }

@@ -1,11 +1,18 @@
+import { eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
+import { z } from "zod";
 import { getRequestSessionUser } from "@/server/auth/session";
 import { getDb } from "@/server/db/client";
+import { users } from "@/server/db/schema";
 import {
   createManualMealSchema,
   createMealRecord,
   listDailyMeals,
 } from "@/server/domain/meals-service";
+import {
+  assertCanAccessUserMeals,
+  AuthorizationError,
+} from "@/server/domain/partner-service";
 import { createCorrelationId, hashIdentifier, logEvent } from "@/server/logger";
 import { formatDateInTimezone, isValidCalendarDate } from "@/server/time";
 
@@ -21,19 +28,51 @@ export async function GET(request: Request) {
 
   const url = new URL(request.url);
   const requestedDate = url.searchParams.get("date");
+  const requestedUserId = url.searchParams.get("userId");
+  const targetUserId = requestedUserId && z.string().uuid().safeParse(requestedUserId).success
+    ? requestedUserId
+    : user.id;
+
+  try {
+    await assertCanAccessUserMeals(db, user.id, targetUserId, "view");
+  } catch (err) {
+    if (err instanceof AuthorizationError) {
+      return NextResponse.json(
+        { error: err.message, correlationId },
+        { status: err.statusCode },
+      );
+    }
+    return NextResponse.json({ error: "Forbidden", correlationId }, { status: 403 });
+  }
+
+  const targetUser =
+    targetUserId === user.id
+      ? user
+      : (
+          await db
+            .select()
+            .from(users)
+            .where(eq(users.id, targetUserId))
+            .limit(1)
+        )[0];
+
+  if (!targetUser) {
+    return NextResponse.json({ error: "User not found", correlationId }, { status: 404 });
+  }
+
   const date =
     requestedDate && isValidCalendarDate(requestedDate)
       ? requestedDate
-      : formatDateInTimezone(new Date(), user.timezone);
+      : formatDateInTimezone(new Date(), targetUser.timezone);
 
-  const summary = await listDailyMeals(db, user.id, date);
+  const summary = await listDailyMeals(db, targetUserId, date);
   return NextResponse.json({
     ...summary,
     goals: {
-      calories: user.dailyCalorieGoal,
-      proteinG: user.dailyProteinGoalG,
-      carbsG: user.dailyCarbsGoalG,
-      fatG: user.dailyFatGoalG,
+      calories: targetUser.dailyCalorieGoal,
+      proteinG: targetUser.dailyProteinGoalG,
+      carbsG: targetUser.dailyCarbsGoalG,
+      fatG: targetUser.dailyFatGoalG,
     },
     correlationId,
   });
@@ -66,8 +105,21 @@ export async function POST(request: Request) {
     );
   }
 
+  const targetUserId = parsed.data.targetUserId ?? user.id;
+  try {
+    await assertCanAccessUserMeals(db, user.id, targetUserId, "log");
+  } catch (err) {
+    if (err instanceof AuthorizationError) {
+      return NextResponse.json(
+        { error: err.message, correlationId },
+        { status: err.statusCode },
+      );
+    }
+    return NextResponse.json({ error: "Forbidden", correlationId }, { status: 403 });
+  }
+
   const meal = await createMealRecord(db, {
-    userId: user.id,
+    userId: targetUserId,
     loggedByUserId: user.id,
     timezone: user.timezone,
     title: parsed.data.title,

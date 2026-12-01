@@ -35,7 +35,7 @@ export default async function HomePage() {
   const [summary, messages, usage] = await Promise.all([
     listDailyMeals(db, user.id, todayDate),
     listAssistantMessages(db, user.id, 40),
-    getDailyAiUsage(db, user.id, todayDate),
+    getDailyAiUsage(db, user.id, todayDate, { isDemo: user.isDemo }),
   ]);
 
   return (
