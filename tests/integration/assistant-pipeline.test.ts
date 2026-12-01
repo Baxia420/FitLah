@@ -8,7 +8,10 @@ import { users } from "@/server/db/schema";
 import { processAssistantMessage } from "@/server/domain/assistant-service";
 import { createMealRecord, listDailyMeals } from "@/server/domain/meals-service";
 
-describe("assistant pipeline deterministic rules & failure recovery", () => {
+const TINY_PNG =
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+
+describe("assistant pipeline deterministic rules, photo merge, undo, memory & budget", () => {
   let handle: Awaited<ReturnType<typeof createIsolatedTestDb>>;
   let user: AuthenticatedUser;
   const mockProvider = new MockAIProvider();
@@ -43,7 +46,7 @@ describe("assistant pipeline deterministic rules & failure recovery", () => {
   });
 
   it("auto-logs a clear own meal once, handles 'for breakfast', and deduplicates repeated delivery", async () => {
-    const fixedNow = new Date("2026-12-01T01:00:00Z"); // 09:00 MYT on 2026-12-01
+    const fixedNow = new Date("2026-12-01T01:00:00Z"); // 09:00 MYT
 
     const first = await processAssistantMessage({
       db: handle.db,
@@ -59,8 +62,8 @@ describe("assistant pipeline deterministic rules & failure recovery", () => {
     expect(first.meal).not.toBeNull();
     expect(first.meal?.mealDate).toBe("2026-12-01");
     expect(first.meal?.mealType).toBe("breakfast");
+    expect(first.meal?.uncertaintyNote).toBeTruthy();
 
-    // Repeated delivery with the same clientMessageId MUST deduplicate without writing again
     const duplicate = await processAssistantMessage({
       db: handle.db,
       user,
@@ -77,8 +80,8 @@ describe("assistant pipeline deterministic rules & failure recovery", () => {
     expect(summary.meals).toHaveLength(1);
   });
 
-  it("merges follow-up detail within the 5-minute window and corrects recent meals in place", async () => {
-    const t0 = new Date("2026-12-01T01:02:00Z"); // 2 minutes after previous meal -> inside 5m merge window
+  it("merges follow-up detail within 5m window, corrects in place, and supports conversational undo", async () => {
+    const t0 = new Date("2026-12-01T01:02:00Z");
     const before = await listDailyMeals(handle.db, user.id, "2026-12-01");
     const originalCalories = before.meals[0].calories;
 
@@ -95,7 +98,8 @@ describe("assistant pipeline deterministic rules & failure recovery", () => {
     expect(merged.meal?.id).toBe(before.meals[0].id);
     expect(merged.meal?.calories).toBeGreaterThan(originalCalories);
 
-    // Later explicit correction updates existing record in place
+    const caloriesBeforeCorrection = merged.meal!.calories;
+
     const corrected = await processAssistantMessage({
       db: handle.db,
       user,
@@ -109,12 +113,73 @@ describe("assistant pipeline deterministic rules & failure recovery", () => {
     expect(corrected.meal?.id).toBe(before.meals[0].id);
     expect(corrected.meal?.calories).toBe(620);
 
+    // Undo restores the pre-correction snapshot cleanly
+    const undone = await processAssistantMessage({
+      db: handle.db,
+      user,
+      provider: mockProvider,
+      text: "undo",
+      clientMessageId: "client-msg-3-undo",
+      now: new Date("2026-12-01T01:21:00Z"),
+    });
+
+    expect(undone.status).toBe("saved");
+    expect(undone.meal?.id).toBe(before.meals[0].id);
+    expect(undone.meal?.calories).toBe(caloriesBeforeCorrection);
+
     const after = await listDailyMeals(handle.db, user.id, "2026-12-01");
     expect(after.meals).toHaveLength(1);
   });
 
+  it("logs photo meals, merges follow-up text within 5m, and recalls smart food memory", async () => {
+    const tPhoto = new Date("2026-12-01T04:30:00Z");
+
+    const photoRes = await processAssistantMessage({
+      db: handle.db,
+      user,
+      provider: mockProvider,
+      text: "",
+      images: [{ mimeType: "image/png", dataUrl: TINY_PNG, estimatedRawBytes: 70 }],
+      clientMessageId: "photo-msg-1",
+      now: tPhoto,
+    });
+
+    expect(photoRes.status).toBe("saved");
+    expect(photoRes.meal?.source).toBe("assistant_photo");
+    expect(photoRes.meal?.photoCount).toBe(1);
+    const photoCalories = photoRes.meal!.calories;
+
+    // Follow-up text detail within 5-minute window merges into the photo meal
+    const followUp = await processAssistantMessage({
+      db: handle.db,
+      user,
+      provider: mockProvider,
+      text: "half rice",
+      clientMessageId: "photo-msg-followup",
+      now: new Date(tPhoto.getTime() + 90_000),
+    });
+
+    expect(followUp.status).toBe("saved");
+    expect(followUp.meal?.id).toBe(photoRes.meal?.id);
+    expect(followUp.meal?.calories).toBeLessThan(photoCalories);
+
+    // Smart Food Memory recalls user's previously saved meal ("my usual nasi lemak")
+    const usualRes = await processAssistantMessage({
+      db: handle.db,
+      user,
+      provider: mockProvider,
+      text: "I had my usual nasi lemak",
+      clientMessageId: "memory-msg-1",
+      now: new Date(tPhoto.getTime() + 600_000),
+    });
+    expect(usualRes.status).toBe("saved");
+    expect(usualRes.meal?.confidence).toBe("high");
+    expect(usualRes.meal?.title.toLowerCase()).toContain("nasi lemak");
+  });
+
   it("logs explicitly repeated meal as a new record and respects 'for yesterday'", async () => {
     const t = new Date("2026-12-01T05:00:00Z");
+    const beforeDec1 = await listDailyMeals(handle.db, user.id, "2026-12-01");
 
     const repeat = await processAssistantMessage({
       db: handle.db,
@@ -139,7 +204,7 @@ describe("assistant pipeline deterministic rules & failure recovery", () => {
 
     const dec1 = await listDailyMeals(handle.db, user.id, "2026-12-01");
     const nov30 = await listDailyMeals(handle.db, user.id, "2026-11-30");
-    expect(dec1.meals).toHaveLength(2);
+    expect(dec1.meals).toHaveLength(beforeDec1.meals.length + 1);
     expect(nov30.meals).toHaveLength(1);
   });
 
@@ -174,10 +239,10 @@ describe("assistant pipeline deterministic rules & failure recovery", () => {
     expect(after.meals).toHaveLength(before.meals.length);
   });
 
-  it("handles AI timeout/rate-limit cleanly without false saved receipt and leaves manual logging working", async () => {
-    const failingProvider: AIProvider = {
+  it("enforces daily AI budget limits without calling provider, handles AI outage, and keeps manual logging working", async () => {
+    const spyProvider: AIProvider = {
       name: "ilmu",
-      modelLabel: "ILMU (failing test double)",
+      modelLabel: "ILMU (spy)",
       interpretMealMessage: vi
         .fn()
         .mockRejectedValue(new AIServiceError("TIMEOUT", "Timed out", true)),
@@ -185,10 +250,27 @@ describe("assistant pipeline deterministic rules & failure recovery", () => {
 
     const before = await listDailyMeals(handle.db, user.id, "2026-12-01");
 
+    // 1. Budget cap already reached (we already made several calls on 2026-12-01)
+    const blocked = await processAssistantMessage({
+      db: handle.db,
+      user,
+      provider: spyProvider,
+      text: "I had mee goreng for dinner",
+      clientMessageId: "budget-block-1",
+      budgetOverrides: { requestLimit: 1 },
+      now: new Date("2026-12-01T11:50:00Z"),
+    });
+
+    expect(blocked.status).toBe("failed");
+    expect(blocked.meal).toBeNull();
+    expect(blocked.assistantMessage.metadata?.errorCode).toBe("BUDGET_EXCEEDED");
+    expect(spyProvider.interpretMealMessage).not.toHaveBeenCalled();
+
+    // 2. AI timeout fails safely without false saved receipt
     const failed = await processAssistantMessage({
       db: handle.db,
       user,
-      provider: failingProvider,
+      provider: spyProvider,
       text: "I had mee goreng for dinner",
       clientMessageId: "fail-msg-1",
       now: new Date("2026-12-01T12:00:00Z"),
@@ -198,11 +280,10 @@ describe("assistant pipeline deterministic rules & failure recovery", () => {
     expect(failed.meal).toBeNull();
     expect(failed.correlationId).toBeTruthy();
 
-    // No phantom meal written on failure
     const afterFailure = await listDailyMeals(handle.db, user.id, "2026-12-01");
     expect(afterFailure.meals).toHaveLength(before.meals.length);
 
-    // Manual meal logging remains 100% functional independently of AI
+    // 3. Manual meal logging remains 100% functional independently of AI
     const manualMeal = await createMealRecord(handle.db, {
       userId: user.id,
       timezone: user.timezone,

@@ -16,13 +16,15 @@ interface DbHandle {
   close: () => Promise<void>;
 }
 
+const MIGRATION_FILES = ["0000_initial.sql", "0001_photo_memory_usage.sql"] as const;
+
 const globalForDb = globalThis as unknown as {
   __fitlahDbHandle?: DbHandle;
   __fitlahInitPromise?: Promise<DbHandle>;
 };
 
-function readInitialMigrationSql(): string {
-  const migrationPath = path.join(process.cwd(), "drizzle", "0000_initial.sql");
+function readMigrationSql(filename: string): string {
+  const migrationPath = path.join(process.cwd(), "drizzle", filename);
   return fs.readFileSync(migrationPath, "utf8");
 }
 
@@ -34,13 +36,15 @@ async function applyMigrations(handle: DbHandle): Promise<void> {
     );
   `);
 
-  const migrationSql = readInitialMigrationSql();
-  await handle.executeRaw(migrationSql);
-  await handle.executeRaw(`
-    INSERT INTO "_fitlah_migrations" ("id")
-    VALUES ('0000_initial.sql')
-    ON CONFLICT ("id") DO NOTHING;
-  `);
+  for (const filename of MIGRATION_FILES) {
+    const migrationSql = readMigrationSql(filename);
+    await handle.executeRaw(migrationSql);
+    await handle.executeRaw(`
+      INSERT INTO "_fitlah_migrations" ("id")
+      VALUES ('${filename}')
+      ON CONFLICT ("id") DO NOTHING;
+    `);
+  }
 }
 
 async function createHandleForUrl(databaseUrl: string): Promise<DbHandle> {

@@ -1,7 +1,11 @@
 import type { MealItemRecord } from "@/server/db/schema";
 import type { MealType } from "@/server/domain/meals-service";
 import type { AIProvider } from "./provider";
-import type { AIInterpretation, InterpretMessageContext } from "./types";
+import type {
+  AIInterpretation,
+  AIInterpretationResult,
+  InterpretMessageContext,
+} from "./types";
 
 interface FoodCatalogItem {
   keywords: string[];
@@ -224,13 +228,107 @@ export class MockAIProvider implements AIProvider {
 
   public async interpretMealMessage(
     ctx: InterpretMessageContext,
-  ): Promise<AIInterpretation> {
+  ): Promise<AIInterpretationResult> {
+    const start = Date.now();
+    const hasImages = Boolean(ctx.images && ctx.images.length > 0);
+    const interpretation = this.interpretSync(ctx, hasImages);
+
+    return {
+      interpretation,
+      modelId: hasImages ? "mock-vision" : "mock-text",
+      operation: hasImages ? "vision" : "text",
+      usage: {
+        promptTokens: 0,
+        completionTokens: 0,
+        totalTokens: 0,
+      },
+      latencyMs: Math.max(1, Date.now() - start),
+    };
+  }
+
+  private interpretSync(
+    ctx: InterpretMessageContext,
+    hasImages: boolean,
+  ): AIInterpretation {
     const raw = ctx.userText.trim();
     const lower = raw.toLowerCase();
 
-    // 1. Delete / remove recent meal
+    // 0. Photo upload handling (multimodal meal recognition)
+    if (hasImages) {
+      const photoCount = ctx.images?.length ?? 1;
+      const items = extractItems(raw);
+      const mealType = detectMealType(raw);
+      const relativeDate = /\byesterday\b/i.test(lower) ? "yesterday" : "today";
+
+      if (items.length > 0) {
+        const totals = sumItems(items);
+        const title = items.map((i) => i.name).join(" + ");
+        return {
+          intent: "log_meal",
+          replyText: `Recognized ${title} from ${photoCount} photo(s) (~${totals.calories} kcal, ${totals.proteinG}g protein). Estimate ±15% — send a quick note (e.g. "half rice") within 5 minutes to refine.`,
+          meal: {
+            title,
+            mealType,
+            relativeDate,
+            calories: totals.calories,
+            proteinG: totals.proteinG,
+            carbsG: totals.carbsG,
+            fatG: totals.fatG,
+            confidence: "medium",
+            uncertaintyNote: "Photo estimate (±15–20%; portion & oil vary)",
+            items,
+            isExplicitRepeat: false,
+          },
+        };
+      }
+
+      // Photo without caption or unrecognized caption
+      const title =
+        raw.length > 0
+          ? `${raw.slice(0, 100)} (Photo)`
+          : photoCount > 1
+            ? `Mixed Malaysian Meal (${photoCount} photos)`
+            : "Nasi Campur Plate (Photo)";
+      const calories = photoCount > 1 ? 640 : 540;
+      return {
+        intent: "log_meal",
+        replyText: `Logged "${title}" from ${photoCount} photo(s) (~${calories} kcal, 28g protein). Rough photo estimate (±20%) — reply with details like "half rice" or "with teh o ais" within 5 min to merge.`,
+        meal: {
+          title,
+          mealType,
+          relativeDate,
+          calories,
+          proteinG: 28,
+          carbsG: 64,
+          fatG: 19,
+          confidence: "low",
+          uncertaintyNote: "Photo estimate (±20–25%; hidden oil & rice portion vary)",
+          items: [
+            {
+              name: title,
+              portion: "1 plate",
+              calories,
+              proteinG: 28,
+              carbsG: 64,
+              fatG: 19,
+            },
+          ],
+          isExplicitRepeat: false,
+        },
+      };
+    }
+
+    // 1. Conversational Undo
+    if (/^(undo|undo last|revert|revert last|take that back)\b/i.test(lower)) {
+      return {
+        intent: "undo_last",
+        replyText: "Undid your last meal action.",
+      };
+    }
+
+    // 2. Delete / remove recent meal
     if (
-      /\b(delete|remove|cancel|undo)\b/.test(lower) &&
+      /\b(delete|remove|cancel)\b/.test(lower) &&
       /\b(last|that|recent|meal|entry|it)\b/.test(lower)
     ) {
       return {
@@ -241,7 +339,7 @@ export class MockAIProvider implements AIProvider {
       };
     }
 
-    // 2. Questions & plans & chatter NEVER log a meal
+    // 3. Questions & plans & chatter NEVER log a meal
     const isQuestion =
       raw.endsWith("?") ||
       /^(how|what|why|when|is|are|can|should|does|do|tell me|check)\b/i.test(raw);
@@ -288,11 +386,42 @@ export class MockAIProvider implements AIProvider {
       return {
         intent: "chatter",
         replyText:
-          "Hey! Tell me what you ate (e.g. 'I had nasi lemak and teh tarik for breakfast') or ask how your calories look today.",
+          "Hey! Tell me what you ate, upload a meal photo, or ask how your calories look today.",
       };
     }
 
-    // 3. Explicit correction of recent meal
+    // 4. Smart Food Memory recall ("my usual ...", or matching a saved custom memory entry)
+    const mentionsUsual = /\b(my usual|usual|my regular|same as usual)\b/i.test(lower);
+    if (mentionsUsual && ctx.foodMemory.length > 0) {
+      const matchedMemory =
+        ctx.foodMemory.find((m) =>
+          m.canonicalName
+            .split(" ")
+            .some((word) => word.length >= 4 && lower.includes(word)),
+        ) ?? ctx.foodMemory[0];
+
+      return {
+        intent: "log_meal",
+        replyText: `Logged your usual "${matchedMemory.displayName}" from Food Memory (~${matchedMemory.calories} kcal, ${matchedMemory.proteinG}g protein).`,
+        meal: {
+          title: matchedMemory.displayName,
+          mealType:
+            detectMealType(raw) ??
+            (matchedMemory.defaultMealType as MealType | undefined),
+          relativeDate: /\byesterday\b/i.test(lower) ? "yesterday" : "today",
+          calories: matchedMemory.calories,
+          proteinG: matchedMemory.proteinG,
+          carbsG: matchedMemory.carbsG,
+          fatG: matchedMemory.fatG,
+          confidence: "high",
+          uncertaintyNote: "Matched from your saved Food Memory",
+          items: [],
+          isExplicitRepeat: true,
+        },
+      };
+    }
+
+    // 5. Explicit correction of recent meal
     const isCorrection =
       /\b(actually|correction|change|update|edit|fix|instead|make it|was half rice|no sugar|less rice)\b/i.test(
         lower,
@@ -319,6 +448,7 @@ export class MockAIProvider implements AIProvider {
             calories: kcal,
             proteinG,
             confidence: "high",
+            uncertaintyNote: "User-refined estimate",
           },
         };
       }
@@ -337,6 +467,7 @@ export class MockAIProvider implements AIProvider {
             calories: reducedCalories,
             carbsG: reducedCarbs,
             confidence: "medium",
+            uncertaintyNote: "Estimate (±15%; adjusted for half rice)",
           },
         };
       }
@@ -355,18 +486,37 @@ export class MockAIProvider implements AIProvider {
             fatG: totals.fatG,
             items,
             confidence: "medium",
+            uncertaintyNote: "Updated estimate (±15%)",
           },
         };
       }
     }
 
-    // 4. Merge detail into recent meal within active merge window (e.g., photo + follow-up detail)
+    // 6. Merge detail into recent meal within active 5-minute merge window (photo + follow-up text)
     const isDetailContinuation =
       ctx.recentMeal?.inMergeWindow &&
-      /^(with|plus|and|also|added|extra|it had|had)\b/i.test(lower) &&
+      /^(with|plus|and|also|added|extra|it had|had|half rice|less sambal|no sugar)\b/i.test(
+        lower,
+      ) &&
       !/\b(another|again|second|new meal)\b/i.test(lower);
 
     if (isDetailContinuation && ctx.recentMeal) {
+      if (/\bhalf\s+rice\b/i.test(lower)) {
+        const reducedCalories = Math.max(120, Math.round(ctx.recentMeal.calories * 0.8));
+        const mergedTitle = `${ctx.recentMeal.title} (half rice)`.slice(0, 160);
+        return {
+          intent: "merge_detail",
+          replyText: `Merged "half rice" into your recent meal: "${mergedTitle}" (~${reducedCalories} kcal).`,
+          correction: {
+            title: mergedTitle,
+            calories: reducedCalories,
+            carbsG: Math.max(10, Math.round(ctx.recentMeal.carbsG * 0.7)),
+            confidence: "medium",
+            uncertaintyNote: "Refined with follow-up detail (±15%)",
+          },
+        };
+      }
+
       const addedItems = extractItems(raw);
       const addedTotals =
         addedItems.length > 0
@@ -393,11 +543,12 @@ export class MockAIProvider implements AIProvider {
           carbsG: mergedCarbs,
           fatG: mergedFat,
           confidence: "medium",
+          uncertaintyNote: "Merged photo/meal + follow-up detail (±15%)",
         },
       };
     }
 
-    // 5. Explicitly repeated meal ("same again", "another one")
+    // 7. Explicitly repeated meal ("same again", "another one")
     const isExplicitRepeat = /\b(another|again|same\s+thing|one\s+more|second)\b/i.test(lower);
     if (isExplicitRepeat && extractItems(raw).length === 0 && ctx.recentMeal) {
       return {
@@ -412,13 +563,14 @@ export class MockAIProvider implements AIProvider {
           carbsG: ctx.recentMeal.carbsG,
           fatG: ctx.recentMeal.fatG,
           confidence: "medium",
+          uncertaintyNote: "Repeated meal estimate",
           items: [],
           isExplicitRepeat: true,
         },
       };
     }
 
-    // 6. Standard meal logging
+    // 8. Standard meal logging
     const items = extractItems(raw);
     const hasEatingVerb =
       /\b(ate|had|eaten|drank|finished|log|logged|makan|minum|breakfast|lunch|dinner|supper|snack)\b/i.test(
@@ -446,13 +598,13 @@ export class MockAIProvider implements AIProvider {
             carbsG: totals.carbsG,
             fatG: totals.fatG,
             confidence: "medium",
+            uncertaintyNote: "Estimate (±15–20%; oil & portion size vary)",
             items,
             isExplicitRepeat,
           },
         };
       }
 
-      // Generic meal with eating verb
       const cleanedTitle = raw
         .replace(/^(i\s+)?(just\s+)?(ate|had|eaten|drank|log|logged|makan)\s+/i, "")
         .replace(/\bfor\s+(breakfast|lunch|dinner|supper|snack|today|yesterday)\b/gi, "")
@@ -473,6 +625,7 @@ export class MockAIProvider implements AIProvider {
           carbsG: 48,
           fatG: 16,
           confidence: "low",
+          uncertaintyNote: "Rough estimate (±25%+); tap edit to refine",
           items: [
             {
               name: title,
@@ -488,12 +641,12 @@ export class MockAIProvider implements AIProvider {
       };
     }
 
-    // 7. Fallback clarification — never guess and silently log
+    // 9. Fallback clarification — never guess and silently log
     return {
       intent: "clarify",
       clarificationReason: "Unclear whether this is a meal to log or a question.",
       replyText:
-        "Did you want me to log that as a meal, or are you just asking? Try saying e.g. 'I had roti canai and teh tarik for breakfast'.",
+        "Did you want me to log that as a meal, or are you just asking? Try saying e.g. 'I had roti canai and teh tarik for breakfast' or attach a meal photo.",
     };
   }
 }

@@ -21,14 +21,33 @@ export interface MealItemRecord {
   fatG: number;
 }
 
+export interface MealUndoSnapshot {
+  mealId: string;
+  title: string;
+  mealType: string;
+  mealDate: string;
+  calories: number;
+  proteinG: number;
+  carbsG: number;
+  fatG: number;
+  notes: string | null;
+  confidence: string;
+  uncertaintyNote: string | null;
+  items: MealItemRecord[];
+}
+
 export interface AssistantMessageMetadata {
   intent?: string;
   action?: string;
   errorCode?: string;
   confidence?: string;
+  uncertaintyNote?: string;
+  modelId?: string;
+  photoCount?: number;
   deduplicated?: boolean;
   merged?: boolean;
   clarificationReason?: string;
+  previousMealSnapshot?: MealUndoSnapshot;
 }
 
 export const users = pgTable(
@@ -87,6 +106,8 @@ export const meals = pgTable(
     fatG: real("fat_g").notNull().default(0),
     source: text("source").notNull(), // manual | assistant_text | assistant_photo | whatsapp
     confidence: text("confidence").notNull().default("user_exact"), // user_exact | high | medium | low
+    uncertaintyNote: text("uncertainty_note"),
+    photoCount: integer("photo_count").notNull().default(0),
     itemsJson: jsonb("items_json").$type<MealItemRecord[]>().notNull().default([]),
     mergeWindowExpiresAt: timestamp("merge_window_expires_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
@@ -124,6 +145,53 @@ export const assistantMessages = pgTable(
       .on(table.userId, table.channel, table.clientMessageId)
       .where(sql`${table.clientMessageId} IS NOT NULL AND ${table.role} = 'user'`),
   ],
+);
+
+export const foodMemory = pgTable(
+  "food_memory",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    canonicalName: text("canonical_name").notNull(),
+    displayName: text("display_name").notNull(),
+    defaultMealType: text("default_meal_type").notNull().default("lunch"),
+    calories: integer("calories").notNull(),
+    proteinG: real("protein_g").notNull().default(0),
+    carbsG: real("carbs_g").notNull().default(0),
+    fatG: real("fat_g").notNull().default(0),
+    itemsJson: jsonb("items_json").$type<MealItemRecord[]>().notNull().default([]),
+    useCount: integer("use_count").notNull().default(1),
+    lastUsedAt: timestamp("last_used_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("food_memory_user_canonical_idx").on(table.userId, table.canonicalName),
+    index("food_memory_user_recent_idx").on(table.userId, table.lastUsedAt),
+  ],
+);
+
+export const aiUsageLogs = pgTable(
+  "ai_usage_logs",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    correlationId: text("correlation_id").notNull(),
+    provider: text("provider").notNull(),
+    modelId: text("model_id").notNull(),
+    operation: text("operation").notNull(), // text | vision
+    promptTokens: integer("prompt_tokens").notNull().default(0),
+    completionTokens: integer("completion_tokens").notNull().default(0),
+    totalTokens: integer("total_tokens").notNull().default(0),
+    latencyMs: integer("latency_ms").notNull().default(0),
+    status: text("status").notNull(), // ok | error | budget_blocked
+    usageDate: text("usage_date").notNull(), // YYYY-MM-DD
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [index("ai_usage_logs_user_date_idx").on(table.userId, table.usageDate)],
 );
 
 export const householdPermissions = pgTable(

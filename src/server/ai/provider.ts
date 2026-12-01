@@ -1,11 +1,12 @@
 import { getEnv } from "@/server/env";
-import type { AIInterpretation, InterpretMessageContext } from "./types";
+import type { AIInterpretationResult, InterpretMessageContext } from "./types";
 
 export type AIServiceErrorCode =
   | "TIMEOUT"
   | "RATE_LIMITED"
   | "MALFORMED_OUTPUT"
   | "PROVIDER_UNCONFIGURED"
+  | "BUDGET_EXCEEDED"
   | "UPSTREAM_ERROR";
 
 export class AIServiceError extends Error {
@@ -23,7 +24,7 @@ export class AIServiceError extends Error {
 export interface AIProvider {
   readonly name: "ilmu" | "mock";
   readonly modelLabel: string;
-  interpretMealMessage(ctx: InterpretMessageContext): Promise<AIInterpretation>;
+  interpretMealMessage(ctx: InterpretMessageContext): Promise<AIInterpretationResult>;
 }
 
 export async function getActiveAIProvider(): Promise<AIProvider> {
@@ -33,7 +34,9 @@ export async function getActiveAIProvider(): Promise<AIProvider> {
     return new IlmuProvider({
       baseUrl: env.ILMU_API_BASE_URL,
       apiKey: env.ILMU_API_KEY ?? "",
-      modelId: env.ILMU_MODEL_ID ?? "",
+      textModelId: env.resolvedIlmuTextModel,
+      visionModelId: env.resolvedIlmuVisionModel,
+      fallbackModelId: env.resolvedIlmuFallbackModel,
       timeoutMs: env.ILMU_REQUEST_TIMEOUT_MS,
       maxRetries: env.ILMU_MAX_RETRIES,
     });

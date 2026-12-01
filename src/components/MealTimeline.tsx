@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Check, Pencil, Trash2, X } from "lucide-react";
+import { Camera, Check, Pencil, Trash2, X } from "lucide-react";
 import type { MealDto } from "@/server/domain/meals-service";
 
 interface MealTimelineProps {
@@ -15,6 +15,19 @@ const SLOT_COLORS: Record<string, string> = {
   dinner: "bg-indigo-50 text-indigo-800 border-indigo-200",
   snack: "bg-slate-100 text-slate-700 border-slate-200",
 };
+
+function confidenceLabel(confidence: string): { text: string; tone: string } {
+  if (confidence === "user_exact") {
+    return { text: "Exact", tone: "bg-emerald-50 text-emerald-800" };
+  }
+  if (confidence === "high") {
+    return { text: "High confidence", tone: "bg-teal-50 text-teal-800" };
+  }
+  if (confidence === "low") {
+    return { text: "Rough estimate", tone: "bg-amber-50 text-amber-900" };
+  }
+  return { text: "AI estimate", tone: "bg-slate-100 text-slate-700" };
+}
 
 export function MealTimeline({ meals, onChanged }: MealTimelineProps) {
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -68,7 +81,7 @@ export function MealTimeline({ meals, onChanged }: MealTimelineProps) {
       <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-6 text-center">
         <p className="text-sm font-medium text-slate-700">No meals logged for this date yet.</p>
         <p className="mt-1 text-xs text-slate-500">
-          Tell the FitLah Assistant what you ate, or use Manual Log anytime.
+          Snap a food photo, tell the FitLah Assistant what you ate, or use Manual Log anytime.
         </p>
       </div>
     );
@@ -78,6 +91,8 @@ export function MealTimeline({ meals, onChanged }: MealTimelineProps) {
     <ul className="space-y-3" aria-label="Logged meals">
       {meals.map((meal) => {
         const isEditing = editingId === meal.id;
+        const conf = confidenceLabel(meal.confidence);
+
         return (
           <li
             key={meal.id}
@@ -141,9 +156,15 @@ export function MealTimeline({ meals, onChanged }: MealTimelineProps) {
                       >
                         {meal.mealType}
                       </span>
-                      <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] text-slate-600">
-                        {meal.source === "manual" ? "Manual" : "AI Estimate"}
+                      <span className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${conf.tone}`}>
+                        {conf.text}
                       </span>
+                      {meal.photoCount > 0 && (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-teal-50 px-2 py-0.5 text-[11px] font-medium text-teal-800">
+                          <Camera className="h-3 w-3" aria-hidden="true" />
+                          {meal.photoCount > 1 ? `${meal.photoCount} photos` : "Photo"}
+                        </span>
+                      )}
                     </div>
                     <h3 className="mt-1.5 text-sm font-semibold text-slate-900">{meal.title}</h3>
                   </div>
@@ -178,8 +199,12 @@ export function MealTimeline({ meals, onChanged }: MealTimelineProps) {
                   <span>Fat {meal.fatG}g</span>
                 </div>
 
+                {meal.uncertaintyNote && (
+                  <p className="mt-1.5 text-[11px] text-slate-500">{meal.uncertaintyNote}</p>
+                )}
+
                 {meal.notes && (
-                  <p className="mt-2 text-xs text-slate-500">{meal.notes}</p>
+                  <p className="mt-1 text-xs text-slate-500">{meal.notes}</p>
                 )}
               </div>
             )}

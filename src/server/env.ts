@@ -7,11 +7,16 @@ const envSchema = z.object({
   SESSION_SECRET: z.string().optional(),
   DATABASE_URL: z.string().optional(),
   AI_PROVIDER: z.enum(["ilmu", "mock"]).default("mock"),
-  ILMU_API_BASE_URL: z.string().url().default("https://api.ilmu.ytlailabs.com/v1"),
+  ILMU_API_BASE_URL: z.string().url().default("https://api.ilmu.ai/v1"),
   ILMU_API_KEY: z.string().optional(),
   ILMU_MODEL_ID: z.string().optional(),
+  ILMU_TEXT_MODEL_ID: z.string().optional(),
+  ILMU_VISION_MODEL_ID: z.string().optional(),
+  ILMU_FALLBACK_MODEL_ID: z.string().optional(),
   ILMU_REQUEST_TIMEOUT_MS: z.coerce.number().int().min(1000).max(60000).default(15000),
   ILMU_MAX_RETRIES: z.coerce.number().int().min(0).max(2).default(1),
+  AI_DAILY_REQUEST_LIMIT: z.coerce.number().int().min(1).max(1000).default(60),
+  AI_DAILY_TOKEN_LIMIT: z.coerce.number().int().min(1000).max(2_000_000).default(120_000),
   ENABLE_DEMO_ACCOUNT: z
     .enum(["true", "false"])
     .default("true")
@@ -23,6 +28,9 @@ const envSchema = z.object({
 export type AppEnv = z.infer<typeof envSchema> & {
   resolvedSessionSecret: string;
   resolvedDatabaseUrl: string;
+  resolvedIlmuTextModel: string;
+  resolvedIlmuVisionModel: string;
+  resolvedIlmuFallbackModel: string;
 };
 
 let cachedEnv: AppEnv | null = null;
@@ -53,10 +61,28 @@ export function getEnv(): AppEnv {
         ? "pglite://memory"
         : "pglite://./.data/fitlah-pglite";
 
+  // Verified against https://api.ilmu.ai/v1 on 2026-12-01:
+  // - ilmu-mini-v3.3: 763ms, 244 tokens, 100% schema valid (text routing primary)
+  // - ilmu-vision-v1.3: 815ms, 220 tokens, 100% schema valid (vision routing primary)
+  // - ilmu-glm-5.3-flash: 1633ms text / 3280ms vision (bounded fallback)
+  const resolvedIlmuTextModel =
+    parsed.ILMU_TEXT_MODEL_ID?.trim() ||
+    parsed.ILMU_MODEL_ID?.trim() ||
+    "ilmu-mini-v3.3";
+
+  const resolvedIlmuVisionModel =
+    parsed.ILMU_VISION_MODEL_ID?.trim() || "ilmu-vision-v1.3";
+
+  const resolvedIlmuFallbackModel =
+    parsed.ILMU_FALLBACK_MODEL_ID?.trim() || "ilmu-glm-5.3-flash";
+
   cachedEnv = {
     ...parsed,
     resolvedSessionSecret,
     resolvedDatabaseUrl,
+    resolvedIlmuTextModel,
+    resolvedIlmuVisionModel,
+    resolvedIlmuFallbackModel,
   };
 
   return cachedEnv;

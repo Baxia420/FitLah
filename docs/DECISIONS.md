@@ -29,3 +29,19 @@
 - **Context:** Live ILMU API credentials are not yet present in the workspace.
 - **Decision:** Implement an OpenAI-compatible `IlmuProvider` (with strict timeout, bounded retry, correlation ID logging without raw health data, and structured JSON validation) alongside a deterministic `MockAIProvider` for CI/offline development. Expose the active provider mode (`ilmu` vs `mock`) cleanly in API responses and UI badges so FitLah never falsely claims live AI inference when running in mock mode.
 - **Consequences:** Immediate end-to-end testability and zero surprise quota burn; trivial one-env-var switch once ILMU credentials are probed and verified.
+
+## ADR-006: Verified ILMU Model Routing, Shared Media Limits & Daily Budget Guard (2026-12-01)
+- **Status:** Accepted (backed by live probe against `https://api.ilmu.ai/v1` on 2026-12-01 21:36 MYT)
+- **Context:** Live synthetic probes of `ilmu-glm-5.3`, `ilmu-glm-5.3-flash`, `ilmu-vision-v1.3`, and `ilmu-mini-v3.3` showed all 4 models support HTTP 200 JSON responses with `response_format: { type: "json_object" }`, with sharp differences in latency and token consumption:
+  - `ilmu-mini-v3.3` (text): **763 ms**, **244 tokens**, 100% schema-valid on first try.
+  - `ilmu-vision-v1.3` (vision): **815 ms**, **220 tokens**, 100% schema-valid on first try (also 1306 ms / 270 tokens on text).
+  - `ilmu-glm-5.3-flash` (text / vision): **1633 ms** (463 tokens) text, **3280 ms** (480 tokens) vision.
+  - `ilmu-glm-5.3` (text): **2979 ms** (561 tokens).
+- **Decision:**
+  1. Route routine text interpretation (logging, corrections, undo, questions, chatter) to **`ilmu-mini-v3.3`**.
+  2. Route multimodal food photo messages (1–4 images) to **`ilmu-vision-v1.3`**.
+  3. Use **`ilmu-glm-5.3-flash`** strictly as a bounded single-attempt fallback on transient failures, with resilient Zod item normalization so minor sub-item formatting differences never fail valid estimates.
+  4. Share one media validation module (`src/shared/media-limits.ts`: JPEG/PNG/WebP, 4 MB/image, 10 MB total, max 4 photos/message) across client and server.
+  5. Record redacted token/latency telemetry in `ai_usage_logs` and enforce configurable per-user daily request/token caps (`AI_DAILY_REQUEST_LIMIT=60`, `AI_DAILY_TOKEN_LIMIT=120000`) before calling any AI provider.
+- **Consequences:** Sub-second median AI latency, lowest credit consumption per turn, aligned client/server payload safety, and hard protection against runaway API spend.
+

@@ -1,41 +1,54 @@
 # FitLah Development Status
 
-**Last updated:** 2026-12-01 18:42 MYT  
+**Last updated:** 2026-12-01 21:49 MYT  
+**Repository:** `https://github.com/Baxia420/FitLah.git` (`main`)  
 **Competition:** ILMUcode: Jom Bina 2026 (Submission deadline: 8 Dec 2026, 12:00 PM MYT; target freeze: 6 Dec 2026)  
-**Current Checkpoint:** Increment 0 + Increment 1 (First Working Web Vertical Slice) — **Verified Locally**
+**Current Checkpoint:** Increment 2 Complete (Live ILMU Probe + Verified Model Routing + Photo Meal Logging + Food Memory + Undo + Budget Protection)
 
 ## Increment Roadmap
 
-- [x] **Increment 0:** Clean Git repo (`main`), governance docs, secret-safe `.gitignore`, `.env.example`, CI pipeline
-- [x] **Increment 1:** Core Web Vertical Slice — scrypt/session auth + isolated PostgreSQL/Drizzle DB (`pg` & `pglite`) + manual meal CRUD + text AI interpreter (`IlmuProvider` + labeled `MockAIProvider`) + deterministic guardrails (non-recipient phrases, idempotency, 5m merge window, in-place correction, question/plan/chatter guard, AI failure recovery) + mobile-first PWA dashboard & chat
-- [ ] **Increment 2:** Photo meal logging (vision + bounded photo-to-detail merge window + aligned payload limits) + live ILMU API probe & verification (pending lead-provided ILMU key)
+- [x] **Increment 0:** Clean Git repo (`main`), governance docs, secret-safe `.gitignore`, `.env.example`, CI pipeline, pushed to GitHub
+- [x] **Increment 1:** Core Web Vertical Slice — scrypt/session auth + isolated PostgreSQL/Drizzle DB (`pg` & `pglite`) + manual meal CRUD + text AI interpreter + deterministic guardrails + mobile-first PWA dashboard
+- [x] **Increment 2:** Live ILMU API 4-model probe + data-driven model routing (`ilmu-mini-v3.3` text, `ilmu-vision-v1.3` vision, `ilmu-glm-5.3-flash` bounded fallback) + multimodal photo meal logging + shared client/server media limits + 5m photo-to-detail merge window + smart food memory + conversational undo + uncertainty reporting + AI usage monitoring & daily budget protection
 - [ ] **Increment 3:** Multi-user household / partner permissions, shared meal portion allocation & cross-user access revocation
 - [ ] **Increment 4:** Workout logging (sets/reps/weight history), daily nutrition & fitness goals editor, and early public deployment (RM0 hosting)
 - [ ] **Increment 5:** WhatsApp companion adapter (same assistant, same DB, isolated session/routing — never touching ClawFit resources)
 - [ ] **Increment 6:** Real partner adoption & consent evidence, full release gate, demo runbook, and submission freeze
 
-## Verification Evidence (2026-12-01 MYT — Local / Mock Provider)
+## Live ILMU API Probe Results (`https://api.ilmu.ai/v1`, 2026-12-01 21:36 MYT)
+
+Synthetic inputs only (zero private meal data); catalog verified 11 models including all 4 targets:
+
+| Model | Modality | HTTP | Latency | Total Tokens | JSON Valid | Schema Valid | Routing Role |
+| --- | --- | ---: | ---: | ---: | --- | --- | --- |
+| `ilmu-mini-v3.3` | Text | 200 | 763 ms | 244 | Yes | Yes | Primary text interpreter |
+| `ilmu-vision-v1.3` | Vision | 200 | 815 ms | 220 | Yes | Yes | Primary photo/vision interpreter |
+| `ilmu-vision-v1.3` | Text | 200 | 1306 ms | 270 | Yes | Yes | Verified text-capable |
+| `ilmu-glm-5.3-flash` | Text | 200 | 1633 ms | 463 | Yes | Minor item shape* | Bounded fallback |
+| `ilmu-glm-5.3-flash` | Vision | 200 | 3280 ms | 480 | Yes | Minor item shape* | Bounded vision fallback |
+| `ilmu-glm-5.3` | Text | 200 | 2979 ms | 561 | Yes | Minor item shape* | Not routed (higher latency/cost) |
+
+*\*`ilmu-glm-5.3` and `ilmu-glm-5.3-flash` returned valid JSON but emitted string items or omitted sub-item calories; resilient Zod item normalization was added in `src/server/ai/types.ts`.*
+
+## Automated Verification Evidence (2026-12-01 21:48 MYT)
 
 - `pnpm typecheck` (`tsc --noEmit`): **PASS** (0 errors)
-- `pnpm lint` (`oxlint src tests`): **PASS** (0 warnings, 0 errors across 42 files)
-- `pnpm test` (`vitest run`, isolated in-memory PGlite): **PASS** (5 test files, 20/20 tests)
-  - `tests/unit/recipient-guard.test.ts` (4 tests): verified `for breakfast`, `for nasi`, `for yesterday`, `for me` are never treated as recipients; `for Sarah` / `for my partner` / ambiguous dates prompt clarification
-  - `tests/unit/time.test.ts` (3 tests): verified `Asia/Kuala_Lumpur` midnight boundary and `America/New_York` DST spring/fall boundaries
-  - `tests/unit/ilmu-provider.test.ts` (5 tests): verified OpenAI-compatible JSON parsing, unconfigured guard, 429 rate-limit bounded retries, malformed JSON error, and AbortError timeout
-  - `tests/integration/auth-and-isolation.test.ts` (3 tests): verified scrypt hashing, session lifecycle/revocation, and strict per-user isolation (including Judge Demo isolation)
-  - `tests/integration/assistant-pipeline.test.ts` (5 tests): verified auto-log once, idempotency deduplication, 5m merge window, in-place correction, explicit repeat, `for yesterday`, zero silent writes on questions/plans/chatter/ambiguity, and AI timeout recovery with working manual fallback
+- `pnpm lint` (`oxlint src tests`): **PASS** (0 warnings, 0 errors across 46 files)
+- `pnpm test` (`vitest run`, isolated in-memory PGlite, quota-free): **PASS** (6 test files, 26/26 tests)
+  - `tests/unit/media-limits.test.ts` (4 tests): valid uploads, 5+ image burst rejection, MIME & header mismatch rejection, oversized raw/base64 rejection
+  - `tests/unit/ilmu-provider.test.ts` (6 tests): text vs vision model routing, bounded fallback to `ilmu-glm-5.3-flash`, token usage accounting, 429 retries, malformed JSON, timeout
+  - `tests/unit/recipient-guard.test.ts` (4 tests) & `tests/unit/time.test.ts` (3 tests)
+  - `tests/integration/auth-and-isolation.test.ts` (3 tests)
+  - `tests/integration/assistant-pipeline.test.ts` (6 tests): auto-log, dedupe, 5m photo-to-detail merge, in-place correction, conversational undo snapshot restore, smart food memory recall, non-logging guards, daily AI budget cap enforcement, AI outage + manual fallback
 - `pnpm build` (`next build`, Next.js 15.5.29): **PASS**
-- `pnpm test:e2e` (Playwright Pixel 7 mobile Chromium against production `next start` with PGlite): **PASS** (1/1 end-to-end journey: `/api/health`, `/manifest.webmanifest`, Judge Demo login, AI meal logging, in-place calorie correction, question non-logging guard, manual meal log, Today timeline update, sign out)
-
-> **Honest verification boundary:** All AI tests so far ran with `AI_PROVIDER=mock` (explicitly labeled `"Demo Estimator (Offline Mock)"` in the UI) and `IlmuProvider` HTTP unit tests with mocked `fetch`. Live ILMU API inference and live Linux production hosting have **not** been verified yet pending credentials/provisioning below.
+- `pnpm test:e2e` (Playwright Pixel 7 mobile Chromium against `next start` with PGlite): **PASS** (1/1 end-to-end journey including photo upload + `Photo` badge + text AI + correction + question guard + manual log + logout)
 
 ## Current Blockers / Human-Only Gates
 
-1. **ILMU API Credentials & Model Catalog (Human Gate):** No `ILMU_API_KEY` or console model ID is configured yet. Provide a protected key, exact text/vision model IDs, and budget cap in local `.env` so we can run `pnpm ai:probe` and verify live ILMU text/JSON/vision support.
-2. **GitHub Remote Repository (Human Gate):** `gh` CLI is not installed and no Git remote is set. Create a fresh GitHub repo for FitLah and share the URL or push from your authorized session.
-3. **Competition Compliance Clarification (Human Gate):** Confirm with organizers whether primary Antigravity use + meaningful ILMUcode usage and rebuilding a prior personal concept from scratch are fully eligible (tracked in `docs/competition-compliance.md`).
-4. **Isolated RM0 Hosting & Production Postgres (Human Gate):** Provision a fresh RM0 hosting target (e.g., Render/Vercel + Neon/Supabase free Postgres) completely isolated from ClawFit so we can deploy the web alpha early for partner testing.
+1. **Competition Compliance Clarification (Human Gate):** Lead to confirm organizer guidance on primary Antigravity use + meaningful ILMUcode usage and fresh-repo rebuild eligibility (tracked in `docs/competition-compliance.md`).
+2. **Isolated RM0 Hosting & Production Postgres (Human Gate):** Provision a fresh RM0 hosting target (e.g., Render/Vercel + Neon/Supabase free Postgres) isolated from ClawFit so we can deploy the web alpha early for partner adoption.
+3. **Local `.env` Activation Note:** Local `.env` has a freshly rotated random `SESSION_SECRET` and live `ILMU_API_KEY`; set `AI_PROVIDER=ilmu` in `.env` when you want local `pnpm dev` to use live ILMU routing (`ilmu-mini-v3.3` + `ilmu-vision-v1.3`).
 
 ## Next Increment
 
-**Increment 2:** Add photo meal logging with strict aligned payload limits across UI/API/storage, bounded photo-to-detail merge window, and live ILMU API probe (`pnpm ai:probe`) once credentials are provided — plus `pnpm db:migrate` smoke check against live Postgres when provisioned.
+**Increment 3:** Multi-user household / partner permissions, shared meal portion allocation (one shared meal → two distinct user portions), and cross-user permission revocation with full isolation regression tests.

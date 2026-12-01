@@ -2,6 +2,7 @@ import { and, desc, eq } from "drizzle-orm";
 import { z } from "zod";
 import type { FitLahDb } from "@/server/db/client";
 import { meals, type MealItemRecord } from "@/server/db/schema";
+import { upsertFoodMemory } from "@/server/domain/food-memory-service";
 import {
   formatDateInTimezone,
   inferMealTypeForInstant,
@@ -42,6 +43,8 @@ export const updateMealSchema = z.object({
   fatG: z.coerce.number().min(0).max(600).optional(),
   notes: z.string().trim().max(500).optional().nullable(),
   items: z.array(mealItemSchema).max(20).optional(),
+  uncertaintyNote: z.string().trim().max(240).optional().nullable(),
+  photoCount: z.coerce.number().int().min(0).max(20).optional(),
 });
 
 export interface MealDto {
@@ -58,6 +61,8 @@ export interface MealDto {
   fatG: number;
   source: string;
   confidence: string;
+  uncertaintyNote: string | null;
+  photoCount: number;
   items: MealItemRecord[];
   mergeWindowExpiresAt: string | null;
   createdAt: string;
@@ -76,6 +81,14 @@ export interface DailySummaryDto {
   meals: MealDto[];
 }
 
+export function defaultUncertaintyNote(confidence: string): string | null {
+  if (confidence === "user_exact") return null;
+  if (confidence === "high") return "Estimate (±10%; tap edit to refine)";
+  if (confidence === "low")
+    return "Rough estimate (±25%+; hidden oils/portions vary — tap edit to refine)";
+  return "Estimate (±15–20%; oil & portion size vary)";
+}
+
 function toMealDto(row: typeof meals.$inferSelect): MealDto {
   return {
     id: row.id,
@@ -91,6 +104,8 @@ function toMealDto(row: typeof meals.$inferSelect): MealDto {
     fatG: Math.round(row.fatG * 10) / 10,
     source: row.source,
     confidence: row.confidence,
+    uncertaintyNote: row.uncertaintyNote ?? defaultUncertaintyNote(row.confidence),
+    photoCount: row.photoCount ?? 0,
     items: Array.isArray(row.itemsJson) ? row.itemsJson : [],
     mergeWindowExpiresAt: row.mergeWindowExpiresAt
       ? row.mergeWindowExpiresAt.toISOString()
@@ -150,9 +165,12 @@ export async function createMealRecord(
     notes?: string | null;
     source: "manual" | "assistant_text" | "assistant_photo" | "whatsapp";
     confidence: "user_exact" | "high" | "medium" | "low";
+    uncertaintyNote?: string | null;
+    photoCount?: number;
     items?: MealItemRecord[];
     mergeWindowMs?: number;
     now?: Date;
+    learnMemory?: boolean;
   },
 ): Promise<MealDto> {
   const now = params.now ?? new Date();
@@ -182,6 +200,11 @@ export async function createMealRecord(
       fatG: Math.max(0, Math.round(params.fatG * 10) / 10),
       source: params.source,
       confidence: params.confidence,
+      uncertaintyNote:
+        params.uncertaintyNote !== undefined
+          ? params.uncertaintyNote
+          : defaultUncertaintyNote(params.confidence),
+      photoCount: params.photoCount ?? 0,
       itemsJson: params.items ?? [],
       mergeWindowExpiresAt,
       createdAt: now,
@@ -189,7 +212,23 @@ export async function createMealRecord(
     })
     .returning();
 
-  return toMealDto(inserted);
+  const dto = toMealDto(inserted);
+
+  if (params.learnMemory !== false) {
+    await upsertFoodMemory(db, {
+      userId: params.userId,
+      title: dto.title,
+      mealType: dto.mealType,
+      calories: dto.calories,
+      proteinG: dto.proteinG,
+      carbsG: dto.carbsG,
+      fatG: dto.fatG,
+      items: dto.items,
+      now,
+    });
+  }
+
+  return dto;
 }
 
 export async function updateMealRecord(
@@ -198,6 +237,7 @@ export async function updateMealRecord(
   mealId: string,
   patch: z.infer<typeof updateMealSchema> & { confidence?: string },
   now = new Date(),
+  learnMemory = true,
 ): Promise<MealDto | null> {
   if (patch.mealDate !== undefined && !isValidCalendarDate(patch.mealDate)) {
     throw new Error("Invalid calendar date format. Expected YYYY-MM-DD.");
@@ -216,6 +256,8 @@ export async function updateMealRecord(
   if (patch.notes !== undefined) updateValues.notes = patch.notes;
   if (patch.items !== undefined) updateValues.itemsJson = patch.items;
   if (patch.confidence !== undefined) updateValues.confidence = patch.confidence;
+  if (patch.uncertaintyNote !== undefined) updateValues.uncertaintyNote = patch.uncertaintyNote;
+  if (patch.photoCount !== undefined) updateValues.photoCount = patch.photoCount;
 
   const [updated] = await db
     .update(meals)
@@ -223,7 +265,27 @@ export async function updateMealRecord(
     .where(and(eq(meals.id, mealId), eq(meals.userId, userId)))
     .returning();
 
-  return updated ? toMealDto(updated) : null;
+  if (!updated) {
+    return null;
+  }
+
+  const dto = toMealDto(updated);
+
+  if (learnMemory) {
+    await upsertFoodMemory(db, {
+      userId,
+      title: dto.title,
+      mealType: dto.mealType,
+      calories: dto.calories,
+      proteinG: dto.proteinG,
+      carbsG: dto.carbsG,
+      fatG: dto.fatG,
+      items: dto.items,
+      now,
+    });
+  }
+
+  return dto;
 }
 
 export async function deleteMealRecord(
@@ -248,6 +310,20 @@ export async function getMostRecentMeal(
     .from(meals)
     .where(eq(meals.userId, userId))
     .orderBy(desc(meals.createdAt))
+    .limit(1);
+
+  return rows[0] ? toMealDto(rows[0]) : null;
+}
+
+export async function getMealByIdForUser(
+  db: FitLahDb,
+  userId: string,
+  mealId: string,
+): Promise<MealDto | null> {
+  const rows = await db
+    .select()
+    .from(meals)
+    .where(and(eq(meals.id, mealId), eq(meals.userId, userId)))
     .limit(1);
 
   return rows[0] ? toMealDto(rows[0]) : null;

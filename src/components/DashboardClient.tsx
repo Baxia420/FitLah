@@ -12,6 +12,7 @@ import {
   Utensils,
 } from "lucide-react";
 import type { AuthenticatedUser } from "@/server/auth/session";
+import type { DailyAiUsageSummary } from "@/server/domain/ai-usage-service";
 import type { AssistantMessageDto } from "@/server/domain/assistant-service";
 import type { DailySummaryDto } from "@/server/domain/meals-service";
 import { AssistantChat } from "./AssistantChat";
@@ -24,6 +25,7 @@ interface DashboardClientProps {
   initialTodayDate: string;
   initialSummary: DailySummaryDto | null;
   initialMessages: AssistantMessageDto[];
+  initialUsage: DailyAiUsageSummary | null;
   initialAiProvider: string;
   initialAiModelLabel: string;
   enableDemo: boolean;
@@ -44,6 +46,7 @@ export function DashboardClient({
   initialTodayDate,
   initialSummary,
   initialMessages,
+  initialUsage,
   initialAiProvider,
   initialAiModelLabel,
   enableDemo,
@@ -52,6 +55,7 @@ export function DashboardClient({
   const [selectedDate, setSelectedDate] = useState(initialTodayDate);
   const [summary, setSummary] = useState<DailySummaryDto | null>(initialSummary);
   const [messages, setMessages] = useState<AssistantMessageDto[]>(initialMessages);
+  const [usage, setUsage] = useState<DailyAiUsageSummary | null>(initialUsage);
   const [aiProvider, setAiProvider] = useState(initialAiProvider);
   const [aiModelLabel, setAiModelLabel] = useState(initialAiModelLabel);
   const [activeTab, setActiveTab] = useState<"today" | "assistant" | "manual">("today");
@@ -69,6 +73,7 @@ export function DashboardClient({
         setUser(null);
         setSummary(null);
         setMessages([]);
+        setUsage(null);
         return;
       }
 
@@ -88,8 +93,14 @@ export function DashboardClient({
       }
 
       if (msgRes.ok) {
-        const msgData = (await msgRes.json()) as { messages: AssistantMessageDto[] };
+        const msgData = (await msgRes.json()) as {
+          messages: AssistantMessageDto[];
+          usage?: DailyAiUsageSummary;
+        };
         setMessages(msgData.messages);
+        if (msgData.usage) {
+          setUsage(msgData.usage);
+        }
       }
     },
     [selectedDate],
@@ -117,6 +128,7 @@ export function DashboardClient({
     setUser(null);
     setSummary(null);
     setMessages([]);
+    setUsage(null);
   }
 
   if (!user) {
@@ -170,7 +182,6 @@ export function DashboardClient({
       </header>
 
       <main className="mx-auto max-w-5xl px-4 pt-5">
-        {/* Daily Summary Banner */}
         <section
           aria-label="Daily nutrition summary"
           className="mb-5 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs sm:p-5"
@@ -272,7 +283,6 @@ export function DashboardClient({
           </div>
         </section>
 
-        {/* Responsive Content Grid: Tabs on mobile, 2-column on desktop */}
         <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
           <div
             className={`space-y-5 lg:col-span-7 ${
@@ -299,6 +309,7 @@ export function DashboardClient({
                 messages={messages}
                 aiProvider={aiProvider}
                 aiModelLabel={aiModelLabel}
+                usage={usage}
                 onMessageProcessed={() => refreshData(selectedDate)}
               />
             </div>
@@ -313,7 +324,6 @@ export function DashboardClient({
         </div>
       </main>
 
-      {/* Mobile Bottom Navigation */}
       <nav
         aria-label="Primary mobile navigation"
         className="fixed inset-x-0 bottom-0 z-30 border-t border-slate-200 bg-white/95 backdrop-blur-xs lg:hidden"
