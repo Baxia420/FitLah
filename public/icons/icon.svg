@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="FitLah">
+  <rect width="512" height="512" rx="112" fill="#0f766e"/>
+  <circle cx="256" cy="256" r="168" fill="#14b8a6" fill-opacity="0.22"/>
+  <path d="M168 156h176v48H224v48h96v46h-96v86h-56V156z" fill="#ffffff"/>
+  <circle cx="344" cy="340" r="34" fill="#fbbf24"/>
+</svg>
