@@ -48,7 +48,7 @@ Synthetic inputs only (zero private meal data); catalog verified 11 models inclu
 
 Prior full-edition evidence (CI run `46662099999` on `ae8d7db`, 2026-12-01) remains in GitHub Actions history.
 
-Note: live-ILMU smoke of the estimate endpoint is still pending (needs `AI_PROVIDER=ilmu` + lead-provided key on a deployed host). CI and E2E use the mock provider and are clearly labelled.
+Note: live-ILMU smoke of the competition estimator **ran successfully on 2026-12-05 17:30 MYT** via `scripts/estimate-smoke.ts` (synthetic input, single request): model `ilmu-glm-5.3` (per local `.env` override), 4.5 s latency, 1548 tokens, full estimate — 740 kcal, 30/73/38/4 g protein/carbs/fat/**fibre**, 4 items, medium confidence, dish-specific uncertainty note. One transient upstream error recovered by the bounded retry as designed. CI and E2E continue to use the mock provider (labelled in UI).
 
 ## Current Blockers / External Gates
 
