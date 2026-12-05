@@ -1,9 +1,14 @@
 # FitLah Development Status
 
-**Last updated:** 2026-12-01 22:10 MYT  
-**Repository:** `https://github.com/Baxia420/FitLah.git` (`main`)  
+**Last updated:** 2026-12-05 17:30 MYT  
+**Repository:** `https://github.com/Baxia420/FitLah.git` (`main` + `hackathon/competition-edition`)  
 **Competition:** ILMUcode: Jom Bina 2026 (Submission deadline: 8 Dec 2026, 12:00 PM MYT)  
-**Current Checkpoint:** Increment 3 Complete (Partner Linking, Granular Revocable Permissions, Shared Meal Portion Splits, Combined Dashboard & App-Wide AI Budget/Rate Limits)
+**Current Checkpoint:** Competition Edition Slice 1 Complete (privacy-first anonymous ILMU estimator on the hackathon branch)
+
+## Branch Strategy (2026-12-05)
+
+- **`main`:** Preserves the long-term full edition (accounts, persistence, partners, WhatsApp-ready) and its genuine commit history.
+- **`hackathon/competition-edition`:** Submission branch. Adds a privacy-first competition edition activated by `FITLAH_EDITION=competition`; the full edition remains the default when the flag is unset. All competition restrictions are enforced server-side (`src/middleware.ts` + the stateless `/api/estimate` route).
 
 ## Increment Roadmap
 
@@ -11,41 +16,45 @@
 - [x] **Increment 1:** Core Web Vertical Slice — scrypt/session auth + isolated PostgreSQL/Drizzle DB (`pg` & `pglite`) + manual meal CRUD + text AI interpreter + deterministic guardrails + mobile-first PWA dashboard
 - [x] **Increment 2:** Live ILMU API 4-model probe + data-driven model routing (`ilmu-mini-v3.3` text, `ilmu-vision-v1.3` vision, `ilmu-glm-5.3-flash` bounded fallback) + multimodal photo meal logging + shared client/server media limits + 5m photo-to-detail merge window + smart food memory + conversational undo + uncertainty reporting + per-user AI usage monitoring
 - [x] **Increment 3:** Partner invitations & account linking + granular revocable permissions (`view`, `log`, `edit`) + single-photo/manual shared meal portion splitter + individual & combined Together dashboards + creator/editor attribution + unified assistant partner routing + app-wide AI daily budget & per-minute sliding rate limits
-- [ ] **Increment 4:** Workout logging (sets/reps/weight history), daily nutrition & fitness goals editor, and early public deployment (RM0 hosting)
-- [ ] **Increment 5:** WhatsApp companion adapter (same assistant, same DB, isolated session/routing)
-- [ ] **Increment 6:** Real partner adoption & consent evidence, full release gate, demo runbook, and submission freeze
+- [x] **Competition Slice 1 (hackathon branch, 2026-12-05, commit `4c84d4c`):** `FITLAH_EDITION=competition` switch; server-side 403 blocks on all persistence/account routes via middleware; anonymous stateless `/api/estimate` (live-ILMU `IlmuEstimateProvider` with fibre-aware Malaysian/South Asian prompt + quota-free mock); in-memory per-IP-hash rate & app-wide budget limits; shared pure-math estimate module (portion scaling, shared meal splits, conversational corrections, deterministic fibre fallback); no-registration mobile-first UI with clearly labelled synthetic dashboard; per-day idempotent demo seeding fix
+- [ ] **Competition Slice 2:** Malaysian/South Asian recognition improvements against live ILMU outputs, anonymous-UI polish, PWA tuning for the competition entry
+- [ ] **Competition Slice 3:** Early RM0 public deployment of the competition edition (isolated hosting; lead provision), live smoke verification
+- [ ] **Increment 4 (full edition, main):** Workout logging, goals editor, early public deployment
+- [ ] **Increment 5 (full edition, main):** WhatsApp companion adapter
+- [ ] **Increment 6:** Submission freeze — demo runbook, usage evidence, README
 
 ## Live ILMU API Probe Results (`https://api.ilmu.ai/v1`, 2026-12-01 21:36 MYT)
 
 Synthetic inputs only (zero private meal data); catalog verified 11 models including all 4 targets:
 
 | Model | Modality | HTTP | Latency | Total Tokens | JSON / Schema | Routing Role |
-| --- | --- | ---: | ---: | ---: | --- | --- |
-| `ilmu-mini-v3.3` | Text | 200 | 763 ms | 244 | Valid / Valid | Primary text interpreter |
-| `ilmu-vision-v1.3` | Vision | 200 | 815 ms | 220 | Valid / Valid | Primary photo/vision interpreter |
+| --- | --- | --- | ---: | ---: | --- | --- |
+| `ilmu-mini-v3.3` | Text | 200 | 763 ms | 244 | Valid / Valid | Primary text interpreter (both editions) |
+| `ilmu-vision-v1.3` | Vision | 200 | 815 ms | 220 | Valid / Valid | Primary photo/vision interpreter (both editions) |
 | `ilmu-vision-v1.3` | Text | 200 | 1306 ms | 270 | Valid / Valid | Verified text-capable |
-| `ilmu-glm-5.3-flash` | Text / Vision | 200 | 1633 ms / 3280 ms | 463 / 480 | Valid / Normalized* | Bounded single fallback |
+| `ilmu-glm-5.3-flash` | Text / Vision | 200 | 1633 ms / 3280 ms | 463 / 480 | Valid / Normalized* | Bounded single fallback (both editions) |
 | `ilmu-glm-5.3` | Text | 200 | 2979 ms | 561 | Valid / Normalized* | Not routed (higher latency/cost) |
 
-*\*Resilient Zod item normalization added in `src/server/ai/types.ts`.*
+*\*Resilient Zod item normalization in `src/server/ai/types.ts` (full) and `src/shared/estimate-schema.ts` (competition).*
 
-## Automated Verification Evidence (2026-12-01 22:09 MYT)
+## Verification Evidence (2026-12-05 17:25 MYT, hackathon branch commit `4c84d4c`)
 
-- **GitHub Actions CI (`verify`):** **PASS** (commit `ae8d7db`, run `46662099999`)
-- `pnpm typecheck` (`tsc --noEmit`): **PASS** (0 errors)
-- `pnpm lint` (`oxlint src tests`): **PASS** (0 warnings, 0 errors across 55 files)
-- `pnpm test` (`vitest run`, isolated in-memory PGlite, quota-free): **PASS** (7 test files, 30/30 tests)
-  - `tests/integration/partner-and-shared-meals.test.ts` (4 tests): invite rules & email locks, Judge Demo isolation, 60/40 shared meal split + unified assistant sharing, granular edit attribution & immediate revocation, per-minute sliding rate limit & app-wide daily budget cap
-  - `tests/integration/assistant-pipeline.test.ts` (6 tests) & `tests/integration/auth-and-isolation.test.ts` (3 tests)
-  - `tests/unit/ilmu-provider.test.ts` (6 tests), `tests/unit/media-limits.test.ts` (4 tests), `tests/unit/recipient-guard.test.ts` (4 tests), `tests/unit/time.test.ts` (3 tests)
-- `pnpm build` (`next build`, Next.js 15.5.29): **PASS**
-- `pnpm test:e2e` (Playwright Pixel 7 mobile Chromium against `next start` with PGlite): **PASS** (1/1 end-to-end journey including Together tab isolation check, photo upload, text AI, correction, question guard, manual log, and logout)
+- `pnpm typecheck`: **PASS**
+- `pnpm lint` (`oxlint src tests`): **PASS**
+- `pnpm test` (Vitest, quota-free, isolated PGlite): **PASS** — 11 files, **54/54 tests** (30 full-edition + 24 competition: estimate math 6, mock estimate provider 6, anonymous limiter 5, estimate provider 7)
+- `pnpm build` (Next.js 15.5.29): **PASS** (edge middleware bundled, `/api/estimate` present)
+- `pnpm test:e2e` (full edition, Pixel 7 mobile Chromium): **PASS** (1/1)
+- `pnpm test:e2e:competition` (competition mode on port 3101, Pixel 7): **PASS** (1/1 — anonymous access with no session cookies, text + photo estimation, conversational correction, portion scaling, shared split, synthetic-dashboard labelling, server-side 403 on `/api/meals`, `/api/auth/register`, `/api/assistant/messages`)
+
+Prior full-edition evidence (CI run `46662099999` on `ae8d7db`, 2026-12-01) remains in GitHub Actions history.
+
+Note: live-ILMU smoke of the estimate endpoint is still pending (needs `AI_PROVIDER=ilmu` + lead-provided key on a deployed host). CI and E2E use the mock provider and are clearly labelled.
 
 ## Current Blockers / External Gates
 
 1. **Competition Compliance Clarification:** Organizer guidance pending on tooling and clean-room rebuild disclosures (tracked in `docs/competition-compliance.md`).
-2. **Isolated Hosting & Managed Postgres:** Provision an isolated RM0 hosting target and managed PostgreSQL database for public alpha deployment.
+2. **Isolated RM0 Hosting:** Provision a hosting target for the competition-edition public URL (human-only: account/credentials). Local + CI verification is complete; deployment pending.
 
 ## Next Increment
 
-**Increment 4:** Workout logging (sets/reps/weight history), editable daily nutrition & fitness goals, and early public alpha deployment on isolated RM0 hosting.
+**Competition Slice 2:** verify food-recognition quality against live ILMU responses (fibre values, Malaysian/South Asian dish accuracy), polish the anonymous UI, then deploy.
