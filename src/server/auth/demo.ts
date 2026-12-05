@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import type { FitLahDb } from "@/server/db/client";
 import { meals, users } from "@/server/db/schema";
 import { getEnv } from "@/server/env";
@@ -41,13 +41,15 @@ export async function ensureDemoUser(db: FitLahDb): Promise<AuthenticatedUser> {
   }
 
   const today = formatDateInTimezone(new Date(), user.timezone);
-  const existingMeals = await db
+  // Seed synthetic meals for TODAY if none exist for today (idempotent, so the
+  // demo dashboard is never empty on later visits/days).
+  const existingMealsToday = await db
     .select({ id: meals.id })
     .from(meals)
-    .where(eq(meals.userId, user.id))
+    .where(and(eq(meals.userId, user.id), eq(meals.mealDate, today)))
     .limit(1);
 
-  if (existingMeals.length === 0) {
+  if (existingMealsToday.length === 0) {
     await db.insert(meals).values([
       {
         userId: user.id,

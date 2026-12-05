@@ -2,6 +2,9 @@ import { defineConfig, devices } from "@playwright/test";
 
 export default defineConfig({
   testDir: "./tests/e2e",
+  // Full-edition E2E only: competition.spec.ts runs under its own config
+  // (playwright.config.competition.ts) with FITLAH_EDITION=competition.
+  testMatch: "smoke.spec.ts",
   timeout: 30_000,
   expect: {
     timeout: 10_000,

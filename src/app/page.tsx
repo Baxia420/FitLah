@@ -1,17 +1,32 @@
 import { DashboardClient } from "@/components/DashboardClient";
+import { CompetitionClient } from "@/components/competition/CompetitionClient";
 import { getActiveAIProvider } from "@/server/ai/provider";
+import { getActiveEstimateProvider } from "@/server/ai/estimate-provider";
 import { getRequestSessionUser } from "@/server/auth/session";
 import { getDb } from "@/server/db/client";
 import { getDailyAiUsage } from "@/server/domain/ai-usage-service";
 import { listAssistantMessages } from "@/server/domain/assistant-service";
 import { listDailyMeals } from "@/server/domain/meals-service";
 import { getEnv } from "@/server/env";
+import { isCompetitionMode } from "@/server/edition";
 import { formatDateInTimezone } from "@/server/time";
 
 export const dynamic = "force-dynamic";
 
 export default async function HomePage() {
   const env = getEnv();
+
+  // Competition edition: anonymous, stateless, no DB/session access at all.
+  if (isCompetitionMode()) {
+    const provider = await getActiveEstimateProvider();
+    return (
+      <CompetitionClient
+        aiProvider={provider.name}
+        aiModelLabel={provider.modelLabel}
+      />
+    );
+  }
+
   const db = await getDb();
   const user = await getRequestSessionUser(db);
   const provider = await getActiveAIProvider();
