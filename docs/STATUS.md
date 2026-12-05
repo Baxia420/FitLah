@@ -1,9 +1,9 @@
 # FitLah Development Status
 
-**Last updated:** 2026-12-05 17:30 MYT  
+**Last updated:** 2026-12-05 17:35 MYT  
 **Repository:** `https://github.com/Baxia420/FitLah.git` (`main` + `hackathon/competition-edition`)  
 **Competition:** ILMUcode: Jom Bina 2026 (Submission deadline: 8 Dec 2026, 12:00 PM MYT)  
-**Current Checkpoint:** Competition Edition Slice 1 Complete (privacy-first anonymous ILMU estimator on the hackathon branch)
+**Current Checkpoint:** Competition Slices 1–2 Complete (privacy-first estimator, live-ILMU verified, demo runbook; deployment is the only remaining lead-gated step)
 
 ## Branch Strategy (2026-12-05)
 
@@ -17,8 +17,8 @@
 - [x] **Increment 2:** Live ILMU API 4-model probe + data-driven model routing (`ilmu-mini-v3.3` text, `ilmu-vision-v1.3` vision, `ilmu-glm-5.3-flash` bounded fallback) + multimodal photo meal logging + shared client/server media limits + 5m photo-to-detail merge window + smart food memory + conversational undo + uncertainty reporting + per-user AI usage monitoring
 - [x] **Increment 3:** Partner invitations & account linking + granular revocable permissions (`view`, `log`, `edit`) + single-photo/manual shared meal portion splitter + individual & combined Together dashboards + creator/editor attribution + unified assistant partner routing + app-wide AI daily budget & per-minute sliding rate limits
 - [x] **Competition Slice 1 (hackathon branch, 2026-12-05, commit `4c84d4c`):** `FITLAH_EDITION=competition` switch; server-side 403 blocks on all persistence/account routes via middleware; anonymous stateless `/api/estimate` (live-ILMU `IlmuEstimateProvider` with fibre-aware Malaysian/South Asian prompt + quota-free mock); in-memory per-IP-hash rate & app-wide budget limits; shared pure-math estimate module (portion scaling, shared meal splits, conversational corrections, deterministic fibre fallback); no-registration mobile-first UI with clearly labelled synthetic dashboard; per-day idempotent demo seeding fix
-- [ ] **Competition Slice 2:** Malaysian/South Asian recognition improvements against live ILMU outputs, anonymous-UI polish, PWA tuning for the competition entry
-- [ ] **Competition Slice 3:** Early RM0 public deployment of the competition edition (isolated hosting; lead provision), live smoke verification
+- [x] **Competition Slice 2 (2026-12-05, commits `880a83d`–`2f1166d`):** Live-ILMU smoke passed (see below); bounded retry verified against a real transient upstream error; edition-aware PWA manifest; demo & deployment runbook (`docs/demo-runbook.md`) with a 60-second judge script and post-deploy verification checklist
+- [ ] **Competition Slice 3:** RM0 public deployment of the competition edition (isolated hosting; lead provision), live smoke on the public URL
 - [ ] **Increment 4 (full edition, main):** Workout logging, goals editor, early public deployment
 - [ ] **Increment 5 (full edition, main):** WhatsApp companion adapter
 - [ ] **Increment 6:** Submission freeze — demo runbook, usage evidence, README
@@ -57,4 +57,4 @@ Note: live-ILMU smoke of the competition estimator **ran successfully on 2026-12
 
 ## Next Increment
 
-**Competition Slice 2:** verify food-recognition quality against live ILMU responses (fibre values, Malaysian/South Asian dish accuracy), polish the anonymous UI, then deploy.
+**Competition Slice 3 (lead-gated):** deploy the competition edition to an RM0 host (runbook §2; Vercel import of `hackathon/competition-edition` with `FITLAH_EDITION=competition` + ILMU key set in the host dashboard), then run the post-deploy verification checklist on the public URL. Code work is complete pending any issues found on the live host.
